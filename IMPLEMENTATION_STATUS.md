@@ -58,7 +58,7 @@ PARTIAL indicates that an acceptance criterion remains unverified or incomplete.
 | T46 | Excerpt pins | Unicode offsets resolve exactly; edited source invalidates pin | PASS | `cargo test --locked --manifest-path core/Cargo.toml excerpt_uses_unicode` passed. Emoji and decomposed Unicode span resolves exactly; edited source invalidates the pin and stale revisions are rejected. |
 | T47 | Board merge/delete | Union preserves memberships; deleting board preserves chats | PASS | `cargo test --locked --manifest-path core/Cargo.toml merge_unions_memberships` passed. Merge requires confirmation, moves pins without changing IDs, unions memberships and archives source. Board deletion leaves original chats. |
 | T48 | Manual knowledge cards | All six kinds persist and edit correctly | PASS | `cargo test --locked --manifest-path core/Cargo.toml manual_card_kinds` passed after adding a migration for nullable task state. Six kinds, edits and ordering survive restart; deleting a merged board preserves shared cards. |
-| T49 | Task lifecycle | Only confirmed tasks enter open list; completion survives restart | PENDING | — |
+| T49 | Task lifecycle | Only confirmed tasks enter open list; completion survives restart | PASS | `cargo test --locked --manifest-path core/Cargo.toml only_confirmed_tasks` passed. Suggested tasks stay outside open work; explicit completion and optional due date persist across restart. |
 | T50 | Source evidence validation | Invalid IDs, revisions and spans rejected | PENDING | — |
 | T51 | Board-scoped hybrid search | Results never leak from another board; manual notes searchable | PENDING | — |
 | T52 | Conversation centroid generation | Deterministic normalized vectors; no mixed model dimensions | PENDING | — |

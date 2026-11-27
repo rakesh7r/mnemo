@@ -30,6 +30,26 @@ impl Kind {
     }
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskState {
+    Open,
+    InProgress,
+    Done,
+    Dismissed,
+}
+
+impl TaskState {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::InProgress => "in_progress",
+            Self::Done => "done",
+            Self::Dismissed => "dismissed",
+        }
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct KnowledgeItem {
     pub id: String,
@@ -121,6 +141,42 @@ impl Store {
         touch_board(&tx, board, now())?;
         tx.commit()?;
         Ok(())
+    }
+
+    pub fn set_task_state(
+        &mut self,
+        board: &str,
+        item: &str,
+        state: TaskState,
+        due: Option<i64>,
+    ) -> Result<()> {
+        let tx = self.db.transaction()?;
+        require_active_board(&tx, board)?;
+        let timestamp = now();
+        exists(tx.execute(
+            "UPDATE knowledge_items SET task_state=?3,due_at=?4,updated_at=?5
+             WHERE id=?2 AND kind='task' AND review_state='confirmed'
+             AND EXISTS(SELECT 1 FROM board_items WHERE board_id=?1 AND item_id=?2)",
+            params![board, item, state.key(), due, timestamp],
+        )?)?;
+        touch_item_boards(&tx, item, timestamp)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn board_tasks(&self, board: &str, open_only: bool) -> Result<Vec<KnowledgeItem>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT k.id,k.kind,k.title,k.body,k.origin,k.review_state,k.task_state,k.created_at,
+                    k.updated_at,k.due_at,k.superseded_by,b.position
+             FROM board_items b JOIN knowledge_items k ON k.id=b.item_id
+             WHERE b.board_id=?1 AND k.kind='task' AND k.review_state='confirmed'
+               AND (NOT ?2 OR k.task_state='open')
+             ORDER BY k.due_at IS NULL,k.due_at,k.created_at,k.id",
+        )?;
+        let rows = query
+            .query_map(params![board, open_only], item_from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
     }
 
     pub fn board_items(&self, board: &str) -> Result<Vec<KnowledgeItem>> {
@@ -233,5 +289,34 @@ mod tests {
         assert!(items
             .iter()
             .all(|item| item.body == "New" && item.review_state == "confirmed"));
+    }
+
+    #[test]
+    fn only_confirmed_tasks_enter_open_list_and_completion_persists() {
+        let dir = TestDirectory::new();
+        let mut store = Store::open(&dir.db()).unwrap();
+        let board = store.create_board("Plans", "", "blue").unwrap();
+        let task = store
+            .add_manual_item(&board, Kind::Task, "User-approved", "")
+            .unwrap();
+        store.db.execute(
+            "INSERT INTO knowledge_items(id,kind,title,body,origin,review_state,created_at,updated_at)
+             VALUES('fixture-suggested','task','Suggestion','','extracted','suggested',0,0)", [],
+        ).unwrap();
+        link_item(&store.db, &board, "fixture-suggested").unwrap();
+        assert_eq!(store.board_tasks(&board, true).unwrap()[0].id, task);
+        assert_eq!(store.board_tasks(&board, true).unwrap().len(), 1);
+        assert!(store
+            .set_task_state(&board, "fixture-suggested", TaskState::Done, None)
+            .is_err());
+        store
+            .set_task_state(&board, &task, TaskState::Done, Some(1234))
+            .unwrap();
+        drop(store);
+        let store = Store::open(&dir.db()).unwrap();
+        assert!(store.board_tasks(&board, true).unwrap().is_empty());
+        let tasks = store.board_tasks(&board, false).unwrap();
+        assert_eq!(tasks[0].task_state.as_deref(), Some("done"));
+        assert_eq!(tasks[0].due_at, Some(1234));
     }
 }
