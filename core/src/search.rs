@@ -1,6 +1,6 @@
 use crate::index_queue::IndexJob;
 use crate::store::Store;
-use crate::types::{normalize, CoreError, Provider, Result};
+use crate::types::{normalize, CoreError, Provider, Result, Source};
 use crate::vectors::vector_bytes;
 use rusqlite::{params, Connection};
 use serde::Serialize;
@@ -90,6 +90,7 @@ impl Store {
                    AND (?2 IS NULL OR COALESCE(c.created_at, c.captured_at) >= ?2)
                    AND (?3 IS NULL OR COALESCE(c.created_at, c.captured_at) < ?3)
                    AND (?6 IS NULL OR EXISTS(SELECT 1 FROM board_conversations WHERE board_id=?6 AND conversation_id=c.id))
+                   AND (?7 IS NULL OR c.source_kind=?7)
                  ORDER BY c.updated_at DESC, c.id LIMIT ?4 OFFSET ?5",
             )?;
             let rows = query
@@ -100,7 +101,8 @@ impl Store {
                         filter.before,
                         limit.clamp(1, 100),
                         offset,
-                        filter.board
+                        filter.board,
+                        filter.source.map(Source::key)
                     ],
                     read_result,
                 )?
@@ -182,6 +184,7 @@ impl Store {
                AND (?3 IS NULL OR COALESCE(c.created_at, c.captured_at) >= ?3)
                AND (?4 IS NULL OR COALESCE(c.created_at, c.captured_at) < ?4)
                AND (?5 IS NULL OR EXISTS(SELECT 1 FROM board_conversations WHERE board_id=?5 AND conversation_id=c.id))
+               AND (?6 IS NULL OR c.source_kind=?6)
              ORDER BY scored.score, ch.rowid LIMIT 50"
         );
         let mut query = self.db.prepare_cached(&sql)?;
@@ -192,7 +195,8 @@ impl Store {
                     filter.provider.map(Provider::key),
                     filter.from,
                     filter.before,
-                    filter.board
+                    filter.board,
+                    filter.source.map(Source::key)
                 ],
                 |row| row.get(0),
             )?
@@ -207,6 +211,7 @@ pub struct SearchFilter {
     pub from: Option<i64>,
     pub before: Option<i64>,
     pub board: Option<String>,
+    pub source: Option<Source>,
 }
 
 pub(crate) fn fts_expression(input: &str) -> String {
@@ -341,11 +346,37 @@ mod tests {
             from: Some(54),
             before: Some(55),
             board: None,
+            source: None,
         };
         for query in ["compiler", "semantic-only", ""] {
             let hits = store.search(query, Some(&vector), &filter, 0, 20).unwrap();
             assert_eq!(hits.len(), 1);
             assert_eq!(hits[0].conversation_id, wanted);
+        }
+    }
+
+    #[test]
+    fn cli_source_filters_distinguish_same_provider_sources() {
+        use crate::capture::tests::snapshot;
+        let mut store = Store::memory().unwrap();
+        let mut event = snapshot();
+        event.source_url = None;
+        event.source_kind = Source::CodexCli;
+        let id = store.reconcile_snapshot(event.clone()).unwrap();
+        event.source_kind = Source::Browser;
+        store.reconcile_snapshot(event).unwrap();
+        while let Some(job) = store.claim_index_job(0).unwrap() {
+            store.index_keyword_job(&job).unwrap();
+        }
+        let filter = SearchFilter {
+            source: Some(Source::CodexCli),
+            ..SearchFilter::default()
+        };
+        for query in ["", "Fixture"] {
+            let found = store.search(query, None, &filter, 0, 20).unwrap();
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].conversation_id, id);
+            assert_eq!(found[0].source_kind, "codex_cli");
         }
     }
 }

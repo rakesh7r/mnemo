@@ -115,6 +115,30 @@ impl MnemoCore {
         before: Option<i64>,
         offset: u32,
     ) -> Result<String> {
+        self.search_by_source(text, provider, None, from, before, offset)
+    }
+
+    pub fn search_by_source(
+        &self,
+        text: String,
+        provider: Option<String>,
+        source: Option<String>,
+        from: Option<i64>,
+        before: Option<i64>,
+        offset: u32,
+    ) -> Result<String> {
+        let source = source
+            .as_deref()
+            .map(|source| match source {
+                "native" => Ok(Source::Native),
+                "browser" => Ok(Source::Browser),
+                "import" => Ok(Source::Import),
+                "manual" => Ok(Source::Manual),
+                "codex_cli" => Ok(Source::CodexCli),
+                "claude_code_cli" => Ok(Source::ClaudeCodeCli),
+                _ => Err(CoreError::InvalidInput),
+            })
+            .transpose()?;
         let provider = provider.as_deref().map(parse_provider).transpose()?;
         self.worker.call(move |store, model| {
             let vector = model
@@ -126,6 +150,7 @@ impl MnemoCore {
                 from,
                 before,
                 board: None,
+                source,
             };
             let results = store.search(&text, vector.as_deref(), &filter, offset, 20)?;
             json(&SearchResponse {
