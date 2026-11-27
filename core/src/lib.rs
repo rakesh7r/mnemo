@@ -23,6 +23,7 @@ pub mod rediscover;
 pub mod search;
 pub mod store;
 pub mod structured;
+pub mod subprocess;
 pub mod suggestions;
 pub mod timeline;
 pub mod transcript_watch;
