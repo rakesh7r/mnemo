@@ -1,0 +1,91 @@
+use crate::types::{now, CoreError, Result};
+use rusqlite::{Connection, OpenFlags};
+use std::fs::{self, OpenOptions};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::path::Path;
+use std::time::Duration;
+
+pub struct Store {
+    pub(crate) db: Connection,
+}
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Self> {
+        let directory = path.parent().filter(|path| !path.as_os_str().is_empty())
+            .ok_or(CoreError::InvalidInput)?;
+        fs::DirBuilder::new().recursive(true).mode(0o700).create(directory)
+            .map_err(|_| CoreError::Storage)?;
+        let metadata = fs::symlink_metadata(directory).map_err(|_| CoreError::Storage)?;
+        if !metadata.is_dir() || metadata.mode() & 0o077 != 0 {
+            return Err(CoreError::Storage);
+        }
+        match OpenOptions::new().write(true).create_new(true).mode(0o600).open(path) {
+            Ok(file) => file.set_permissions(fs::Permissions::from_mode(0o600))
+                .map_err(|_| CoreError::Storage)?,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                let metadata = fs::symlink_metadata(path).map_err(|_| CoreError::Storage)?;
+                if !metadata.is_file() || metadata.mode() & 0o077 != 0 {
+                    return Err(CoreError::Storage);
+                }
+            }
+            Err(_) => return Err(CoreError::Storage),
+        }
+        Self::configure(Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?)
+    }
+
+    pub fn memory() -> Result<Self> {
+        Self::configure(Connection::open_in_memory()?)
+    }
+
+    fn configure(mut db: Connection) -> Result<Self> {
+        db.busy_timeout(Duration::from_secs(5))?;
+        db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA secure_delete=ON;")?;
+        let migration = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let version: i64 = migration.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        match version {
+            0 => {
+                migration.execute_batch(include_str!("migrations/001.sql"))?;
+                migration.execute("INSERT INTO schema_migrations VALUES (1, ?1)", [now()])?;
+                migration.pragma_update(None, "user_version", 1)?;
+            }
+            1 => {}
+            _ => return Err(CoreError::Storage),
+        }
+        migration.commit()?;
+        Ok(Self { db })
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    pub struct TestDirectory(PathBuf);
+
+    impl TestDirectory {
+        pub fn new() -> Self {
+            Self(std::env::temp_dir().join(format!("mnemo-test-{}", uuid::Uuid::new_v4())))
+        }
+
+        pub fn db(&self) -> PathBuf {
+            self.0.join("db.sqlite")
+        }
+    }
+
+    impl Drop for TestDirectory {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn migration_persists_and_foreign_keys_are_enabled() {
+        let directory = TestDirectory::new();
+        drop(Store::open(&directory.db()).unwrap());
+        let store = Store::open(&directory.db()).unwrap();
+        assert_eq!(store.db.query_row("SELECT version FROM schema_migrations", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        assert!(store.db.execute("INSERT INTO capture_aliases VALUES ('claude','native','session','missing')", []).is_err());
+        assert_eq!(fs::metadata(directory.db()).unwrap().mode() & 0o777, 0o600);
+    }
+}
