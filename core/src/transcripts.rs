@@ -17,17 +17,20 @@ pub const MAX_LINE: usize = 1024 * 1024;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CliKind {
     Codex,
+    ClaudeCode,
 }
 
 impl CliKind {
     pub fn key(self) -> &'static str {
         match self {
             Self::Codex => "codex_cli",
+            Self::ClaudeCode => "claude_code_cli",
         }
     }
     fn source(self) -> (Provider, Source, &'static str) {
         match self {
             Self::Codex => (Provider::Chatgpt, Source::CodexCli, "Codex CLI"),
+            Self::ClaudeCode => (Provider::Claude, Source::ClaudeCodeCli, "Claude Code"),
         }
     }
 }
@@ -104,6 +107,7 @@ impl Transcript {
         };
         match self.kind {
             CliKind::Codex => self.codex(&value),
+            CliKind::ClaudeCode => self.claude_code(&value),
         }
     }
 
@@ -147,6 +151,50 @@ impl Transcript {
             _ => {}
         }
         Ok(())
+    }
+
+    fn claude_code(&mut self, row: &Value) -> Result<()> {
+        if row["isSidechain"].as_bool() == Some(true)
+            || row["isMeta"].as_bool() == Some(true)
+            || row["isVisibleInTranscriptOnly"].as_bool() == Some(true)
+        {
+            return Ok(());
+        }
+        let message = &row["message"];
+        let Some(kind) = role(row["type"].as_str()) else {
+            return Ok(());
+        };
+        if role(message["role"].as_str()) != Some(kind) {
+            return Ok(());
+        }
+        let Some(session) = uuid(row["sessionId"].as_str()) else {
+            return Ok(());
+        };
+        if let Some(previous) = &self.session {
+            if previous != &session {
+                self.partial = true;
+                return Ok(());
+            }
+        } else {
+            self.session = Some(session);
+            self.created = timestamp(row["timestamp"].as_str());
+            self.project = self.project_label(&row["cwd"]);
+        }
+        let key = uuid(row["uuid"].as_str()).ok_or(CoreError::InvalidInput)?;
+        let content = &message["content"];
+        let text = if let Some(text) = content.as_str() {
+            text.to_owned()
+        } else if let Some(parts) = content.as_array() {
+            parts
+                .iter()
+                .filter(|part| part["type"].as_str() == Some("text"))
+                .filter_map(|part| part["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else {
+            return Ok(());
+        };
+        self.add_turn(kind, text, Some(&key), row["timestamp"].as_str())
     }
 
     fn project_label(&self, cwd: &Value) -> Option<String> {
@@ -312,5 +360,20 @@ mod tests {
         assert_eq!(item.messages.len(), 2);
         assert_eq!(item.messages[1].content, "Fixture reply");
         assert_eq!(item.conversation.title, "Codex CLI");
+    }
+
+    #[test]
+    fn claude_code_transcript_ignores_tools_and_unknown_events() {
+        let bytes = include_bytes!("../../fixtures/claude-code-synthetic.jsonl");
+        let mut store = Store::memory().unwrap();
+        let transcript = Transcript::parse(CliKind::ClaudeCode, bytes, true).unwrap();
+        let id = transcript.commit(&mut store).unwrap();
+        assert_eq!(transcript.commit(&mut store).unwrap(), id);
+        let detail = store.conversation(&id).unwrap();
+        assert_eq!(detail.conversation.source_kind, "claude_code_cli");
+        assert_eq!(detail.conversation.title, "Claude Code · fixture");
+        assert_eq!(detail.messages.len(), 2);
+        assert_eq!(detail.messages[1].content, "Fixture reply");
+        assert!(detail.messages[0].created_at.is_some());
     }
 }

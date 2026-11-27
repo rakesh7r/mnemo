@@ -1,0 +1,4 @@
+{"type":"user","sessionId":"12345678-1234-4234-8000-123456789abc","uuid":"12345678-1234-4234-8000-123456789ab1","timestamp":"2026-01-01T04:00:00.123Z","cwd":"/private/example/fixture","message":{"role":"user","content":"Fixture prompt"}}
+{"type":"assistant","sessionId":"12345678-1234-4234-8000-123456789abc","uuid":"12345678-1234-4234-8000-123456789ab2","message":{"role":"assistant","content":[{"type":"thinking","thinking":"Ignore hidden example"},{"type":"tool_use","name":"shell"},{"type":"text","text":"Fixture reply"}]}}
+{"type":"user","sessionId":"12345678-1234-4234-8000-123456789abc","uuid":"12345678-1234-4234-8000-123456789ab3","message":{"role":"user","content":[{"type":"tool_result","content":"Fixture output excluded"}]}}
+{"type":"progress","generated":"unknown"}
