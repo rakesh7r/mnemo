@@ -5,7 +5,10 @@ use crate::search::insert_search_chunk;
 use crate::store::Store;
 use crate::types::{now, CoreError, Result};
 use crate::vectors::write_vector;
-use std::path::PathBuf;
+use std::fs::{File, OpenOptions};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::thread::{self, JoinHandle};
@@ -29,8 +32,10 @@ impl IndexWorker {
         let thread = thread::Builder::new()
             .name("mnemo-database".into())
             .spawn(move || {
-                let mut store = match Store::open(&db_path) {
-                    Ok(store) => store,
+                let (_lock, mut store) = match lock_database(&db_path)
+                    .and_then(|lock| Store::open(&db_path).map(|store| (lock, store)))
+                {
+                    Ok(opened) => opened,
                     Err(error) => {
                         let _ = ready_sender.send(Err(error));
                         return;
@@ -106,6 +111,33 @@ impl Drop for IndexWorker {
     }
 }
 
+fn lock_database(path: &Path) -> Result<File> {
+    let directory = crate::store::ensure_private_parent(path)?;
+    let filename = path.file_name().ok_or(CoreError::InvalidInput)?;
+    let mut name = filename.to_os_string();
+    name.push(".lock");
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(directory.join(name))
+        .map_err(|_| CoreError::Storage)?;
+    let metadata = file.metadata().map_err(|_| CoreError::Storage)?;
+    if !metadata.is_file()
+        || metadata.uid() != crate::browser_bridge::owner_uid()
+        || metadata.mode() & 0o077 != 0
+    {
+        return Err(CoreError::Storage);
+    }
+    // The file descriptor remains alive in the worker and releases the advisory lock on drop.
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return Err(CoreError::DatabaseInUse);
+    }
+    Ok(file)
+}
+
 fn index_embedding(
     store: &mut Store,
     job: &IndexJob,
@@ -164,6 +196,18 @@ mod tests {
     use crate::store::tests::TestDirectory;
     use crate::types::Provider;
     use tokenizers::{models::wordpiece::WordPiece, pre_tokenizers::bert::BertPreTokenizer};
+
+    #[test]
+    fn worker_has_exclusive_ownership_and_releases_lock_on_shutdown() {
+        let directory = TestDirectory::new();
+        let worker = IndexWorker::start(directory.db()).unwrap();
+        assert!(matches!(
+            IndexWorker::start(directory.db()),
+            Err(CoreError::DatabaseInUse)
+        ));
+        drop(worker);
+        assert!(IndexWorker::start(directory.db()).is_ok());
+    }
 
     #[test]
     fn indexing_preserves_keywords_and_recovers_cancelled_embedding_batch() {

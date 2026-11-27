@@ -8,6 +8,7 @@ pid=""
 cleanup() {
   if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; fi
   rm -f "$directory/test.sqlite" "$directory/test.sqlite-wal" "$directory/test.sqlite-shm"
+  rm -f "$directory/test.sqlite.lock"
   rmdir "$directory"
 }
 trap cleanup EXIT

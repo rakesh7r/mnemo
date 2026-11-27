@@ -12,19 +12,7 @@ pub struct Store {
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         crate::vectors::register()?;
-        let directory = path
-            .parent()
-            .filter(|path| !path.as_os_str().is_empty())
-            .ok_or(CoreError::InvalidInput)?;
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(directory)
-            .map_err(|_| CoreError::Storage)?;
-        let metadata = fs::symlink_metadata(directory).map_err(|_| CoreError::Storage)?;
-        if !metadata.is_dir() || metadata.mode() & 0o077 != 0 {
-            return Err(CoreError::Storage);
-        }
+        ensure_private_parent(path)?;
         match OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -36,7 +24,10 @@ impl Store {
                 .map_err(|_| CoreError::Storage)?,
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                 let metadata = fs::symlink_metadata(path).map_err(|_| CoreError::Storage)?;
-                if !metadata.is_file() || metadata.mode() & 0o077 != 0 {
+                if !metadata.is_file()
+                    || metadata.uid() != crate::browser_bridge::owner_uid()
+                    || metadata.mode() & 0o077 != 0
+                {
                     return Err(CoreError::Storage);
                 }
             }
@@ -91,6 +82,22 @@ impl Store {
         migration.commit()?;
         Ok(Self { db })
     }
+}
+
+pub(crate) fn ensure_private_parent(path: &Path) -> Result<&Path> {
+    let directory = path
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .ok_or(CoreError::InvalidInput)?;
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(directory)
+        .map_err(|_| CoreError::Storage)?;
+    if !crate::browser_bridge::private_directory(directory) {
+        return Err(CoreError::Storage);
+    }
+    Ok(directory)
 }
 
 #[cfg(test)]

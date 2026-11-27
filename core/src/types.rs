@@ -165,6 +165,7 @@ pub struct CaptureSnapshot {
 pub enum CoreError {
     InvalidInput,
     Storage,
+    DatabaseInUse,
     ModelUnavailable,
     ModelIntegrity,
     ConsentRequired,
@@ -177,6 +178,7 @@ impl std::fmt::Display for CoreError {
         f.write_str(match self {
             Self::InvalidInput => "Invalid input",
             Self::Storage => "Local storage operation failed",
+            Self::DatabaseInUse => "Local database is already open in Mnemo",
             Self::ModelUnavailable => "Local embedding model or runtime unavailable",
             Self::ModelIntegrity => "Local embedding model failed integrity checks",
             Self::ConsentRequired => "Capture consent required",
