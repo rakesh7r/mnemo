@@ -176,6 +176,29 @@ final class Workspace: ObservableObject {
             guard board != nil, library.boards.first?.id == board, rediscovery.items.tasks.isEmpty else {
                 throw CocoaError(.fileReadUnknown)
             }
+            guard let board else { throw CocoaError(.fileReadUnknown) }
+            let chat = try await Self.background {
+                try core.pasteConversation(provider: "claude", title: "Board source", user: "🧪 fixture", assistant: "")
+            }
+            _ = try await workspaceAction(core, ["action": "membership", "board": board,
+                                                 "conversation": chat, "included": true])
+            let message = try await Self.background {
+                try Self.decode(ConversationDetail.self, core.conversation(id: chat)).messages[0]
+            }
+            let span = SourceSpan(message_id: message.id, revision: message.revision, start_offset: 0, end_offset: 1)
+            _ = try await workspaceAction(core, ["action": "pin", "board": board, "span": span.payload])
+            let target = try await workspaceAction(core, [
+                "action": "create", "title": "Merge destination", "description": "", "color": "green",
+            ])
+            guard let target else { throw CocoaError(.fileReadUnknown) }
+            _ = try await workspaceAction(core, ["action": "merge", "source": board, "target": target, "confirmed": true])
+            let details = try await Self.background { try Self.decode(BoardDetails.self, core.boardDetail(id: target)) }
+            let archived = try await Self.background { try Self.decode(BoardLibrary.self, core.boardLibrary(archived: true)) }
+            guard details.pins.first?.text == "🧪", details.pins.first?.conversation_id == chat,
+                  details.conversations.first?.id == chat, details.overview.pin_count == 1,
+                  !details.timeline.isEmpty, archived.boards.first?.id == board else {
+                throw CocoaError(.fileReadUnknown)
+            }
             let suite = "com.localmemory.mnemo.smoke.\(UUID().uuidString)"
             guard let preferences = UserDefaults(suiteName: suite) else { throw CocoaError(.fileReadUnknown) }
             defer { preferences.removePersistentDomain(forName: suite) }

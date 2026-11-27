@@ -35,6 +35,7 @@ struct ConversationDetail: Decodable {
         let role: String
         let content: String
         let status: String
+        let revision: Int
 
         var label: String {
             switch role {
@@ -63,6 +64,16 @@ struct ConversationView: View {
         @Published var confirmDelete = false
         @Published var deleting = false
         @Published var deleteFailed = false
+        @Published var boards: [ProjectBoard] = []
+        @Published var pin: PinSelection?
+        @Published var excerpt = ""
+        @Published var message: String?
+    }
+
+    struct PinSelection: Identifiable {
+        let turn: ConversationDetail.Turn
+        let board: ProjectBoard
+        var id: String { turn.id + board.id }
     }
 
     var body: some View {
@@ -70,7 +81,8 @@ struct ConversationView: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(state.detail?.conversation.title ?? hit.title).font(.title2.weight(.semibold))
-                    Text(hit.providerLabel).foregroundStyle(.secondary)
+                    Text(state.detail.flatMap { NativeProvider(rawValue: $0.conversation.provider)?.label }
+                         ?? hit.providerLabel).foregroundStyle(.secondary)
                 }
                 Spacer()
                 if let link = state.detail?.conversation.link {
@@ -80,10 +92,20 @@ struct ConversationView: View {
                     Button("Delete…", role: .destructive) { state.confirmDelete = true }
                         .disabled(state.deleting)
                 }
+                if !state.boards.isEmpty {
+                    Menu("Save to Board") {
+                        ForEach(state.boards) { board in
+                            Button(board.title) { Task { await link(board) } }
+                        }
+                    }
+                }
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
             }
             .padding(20)
             Divider()
+            if let message = state.message {
+                Text(message).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 20)
+            }
             if let detail = state.detail {
                 ScrollViewReader { scroll in
                     ScrollView {
@@ -103,6 +125,7 @@ struct ConversationView: View {
             }
         }
         .frame(minWidth: 690, minHeight: 460)
+        .sheet(item: $state.pin) { pin in pinSheet(pin) }
         .confirmationDialog("Delete this local conversation?", isPresented: $state.confirmDelete) {
             Button("Delete Conversation", role: .destructive) { Task { await delete() } }
             Button("Cancel", role: .cancel) {}
@@ -117,9 +140,62 @@ struct ConversationView: View {
                 state.detail = try await Workspace.background {
                     try Workspace.decode(ConversationDetail.self, core.conversation(id: id))
                 }
+                state.boards = try await Workspace.background {
+                    try Workspace.decode(BoardLibrary.self, core.boardLibrary(archived: false)).boards
+                }
             } catch {
                 state.failed = true
             }
+        }
+    }
+
+    private func pinSheet(_ pin: PinSelection) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Pin an excerpt to \(pin.board.title)").font(.title2.weight(.semibold))
+            Text("Keep the exact passage you want to save.")
+            TextEditor(text: $state.excerpt).border(.quaternary)
+            if let message = state.message { Text(message).font(.caption).foregroundStyle(.secondary) }
+            HStack {
+                Spacer()
+                Button("Cancel") { state.pin = nil }.keyboardShortcut(.cancelAction)
+                Button("Pin Excerpt") { Task { await savePin(pin) } }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(state.excerpt.isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 560, height: 330)
+    }
+
+    private func link(_ board: ProjectBoard) async {
+        do {
+            _ = try await workspaceAction(core, ["action": "membership", "board": board.id,
+                                                 "conversation": hit.conversation_id, "included": true])
+            state.message = "Saved to \(board.title)."
+        } catch {
+            state.message = "Mnemo couldn’t save this conversation to the board."
+        }
+    }
+
+    private func savePin(_ pin: PinSelection) async {
+        let text = pin.turn.content
+        let excerpt = state.excerpt
+        guard !excerpt.isEmpty, let range = text.range(of: excerpt, options: .literal),
+              let afterFirst = text.unicodeScalars.index(range.lowerBound, offsetBy: 1, limitedBy: text.endIndex),
+              text[afterFirst...].range(of: excerpt, options: .literal) == nil
+        else {
+            state.message = "Choose a passage that occurs exactly once in this message."
+            return
+        }
+        let span = SourceSpan(message_id: pin.turn.id, revision: pin.turn.revision,
+                              start_offset: text.unicodeScalars.distance(from: text.startIndex, to: range.lowerBound),
+                              end_offset: text.unicodeScalars.distance(from: text.startIndex, to: range.upperBound))
+        do {
+            _ = try await workspaceAction(core, ["action": "pin", "board": pin.board.id, "span": span.payload])
+            state.message = "Excerpt pinned to \(pin.board.title)."
+            state.pin = nil
+        } catch {
+            state.message = "Mnemo couldn’t pin this excerpt. Reopen the message if it was edited."
         }
     }
 
@@ -145,6 +221,18 @@ struct ConversationView: View {
                     Text(turn.status.capitalized).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
+                if !state.boards.isEmpty {
+                    Menu("Pin Excerpt") {
+                        ForEach(state.boards) { board in
+                            Button(board.title) {
+                                state.excerpt = turn.content
+                                state.pin = PinSelection(turn: turn, board: board)
+                            }
+                        }
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                }
                 Button("Copy", systemImage: "document.on.document") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(turn.content, forType: .string)

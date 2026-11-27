@@ -20,6 +20,7 @@ pub struct Board {
 pub struct BoardPin {
     pub id: String,
     pub span: EvidenceSpan,
+    pub conversation_id: String,
     pub text: Option<String>,
     pub stale: bool,
     pub position: i64,
@@ -180,8 +181,9 @@ impl Store {
 
     pub fn board_pins(&self, board: &str) -> Result<Vec<BoardPin>> {
         let mut query = self.db.prepare_cached(
-            "SELECT id,message_id,revision,start_offset,end_offset,position FROM board_pins
-             WHERE board_id=?1 ORDER BY position,id",
+            "SELECT p.id,p.message_id,p.revision,p.start_offset,p.end_offset,p.position,m.conversation_id
+             FROM board_pins p JOIN messages m ON m.id=p.message_id
+             WHERE p.board_id=?1 ORDER BY p.position,p.id",
         )?;
         let rows = query
             .query_map([board], |row| {
@@ -194,11 +196,12 @@ impl Store {
                         end_offset: row.get(4)?,
                     },
                     row.get(5)?,
+                    row.get(6)?,
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         rows.into_iter()
-            .map(|(id, span, position)| {
+            .map(|(id, span, position, conversation_id)| {
                 let text = match resolve(&self.db, &span) {
                     Ok(text) => Some(text),
                     Err(CoreError::InvalidInput | CoreError::NotFound) => None,
@@ -209,6 +212,7 @@ impl Store {
                     stale: text.is_none(),
                     text,
                     span,
+                    conversation_id,
                     position,
                 })
             })
