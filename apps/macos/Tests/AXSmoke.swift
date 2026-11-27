@@ -28,6 +28,7 @@ struct AXSmoke {
         precondition(discovery.inspect(provider: .claude, enabled: true, paused: true).0 == .paused)
         testTreeBounds()
         testChatGPTExtraction()
+        testClaudeExtraction()
         print("AX tree bounds and sanitized diagnostics: passed")
         print("AX permission, revocation, signature and paused state fixtures: passed")
     }
@@ -84,5 +85,22 @@ struct AXSmoke {
         precondition(fixture.turns.map(\.role) == [.user, .assistant])
         precondition(fixture.turns.last?.text == "This is the synthetic answer.")
         print("ChatGPT synthetic role extraction and draft exclusion: passed")
+    }
+
+    static func testClaudeExtraction() {
+        precondition(ClaudeAXAdapter().verifiedLayout == nil)
+        var fixture = NativeAXExtractor(layout: NativeAXLayout(
+            transcriptIdentifier: "fixture-claude", userPrefix: "fixture-human-", assistantPrefix: "fixture-model-"
+        ))
+        _ = fixture.accept(depth: 1, role: "AXGroup", identifier: "unknown-transcript") { nil }
+        _ = fixture.accept(depth: 2, role: "AXStaticText", identifier: "fixture-model-unrelated") {
+            fatalError("Read unknown structure")
+        }
+        precondition(fixture.turns.isEmpty)
+        _ = fixture.accept(depth: 1, role: "AXGroup", identifier: "fixture-claude") { nil }
+        _ = fixture.accept(depth: 2, role: "AXStaticText", identifier: "fixture-human-1") { "Fixture question" }
+        _ = fixture.accept(depth: 2, role: "AXStaticText", identifier: "fixture-model-1") { "Fixture answer" }
+        precondition(fixture.turns.map(\.role) == [.user, .assistant])
+        print("Claude synthetic role extraction and unknown layout rejection: passed")
     }
 }
