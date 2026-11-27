@@ -30,6 +30,12 @@ impl MnemoCore {
             .call(move |store, _| store.ingest_snapshot(json.as_bytes()))
     }
 
+    pub fn start_browser_bridge(self: Arc<Self>, directory: String) -> Result<Arc<BrowserServer>> {
+        Ok(Arc::new(BrowserServer {
+            _bridge: crate::browser_bridge::BrowserBridge::start(&PathBuf::from(directory), self)?,
+        }))
+    }
+
     pub fn capture_snapshot(&self, payload: String, generation: u64) -> Result<String> {
         self.worker
             .call(move |store, _| store.capture_snapshot(payload.as_bytes(), generation))
@@ -194,6 +200,38 @@ impl MnemoCore {
             )?);
             Ok(())
         })
+    }
+}
+
+#[derive(uniffi::Object)]
+pub struct BrowserServer {
+    _bridge: crate::browser_bridge::BrowserBridge,
+}
+
+impl MnemoCore {
+    pub(crate) fn browser_policy(&self, provider: String) -> Result<u64> {
+        let provider = parse_provider(&provider)?;
+        self.worker.call(move |store, _| {
+            let consent = store.capture_consent()?;
+            if consent.paused
+                || !consent
+                    .sources
+                    .get(provider.key())
+                    .is_some_and(|source| source == "browser")
+            {
+                return Err(CoreError::ConsentRequired);
+            }
+            Ok(consent.generation)
+        })
+    }
+
+    pub(crate) fn capture_browser(&self, payload: String, generation: u64) -> Result<String> {
+        let event = crate::capture::decode_capture(payload.as_bytes())?;
+        if event.source_kind != Source::Browser {
+            return Err(CoreError::InvalidInput);
+        }
+        self.worker
+            .call(move |store, _| store.capture_snapshot(payload.as_bytes(), generation))
     }
 }
 

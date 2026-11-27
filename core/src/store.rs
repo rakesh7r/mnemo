@@ -105,6 +105,10 @@ pub(crate) mod tests {
             Self(std::env::temp_dir().join(format!("mnemo-test-{}", uuid::Uuid::new_v4())))
         }
 
+        pub fn short() -> Self {
+            Self(PathBuf::from("/tmp").join(format!("mnemo-{}", uuid::Uuid::new_v4())))
+        }
+
         pub fn db(&self) -> PathBuf {
             self.0.join("db.sqlite")
         }

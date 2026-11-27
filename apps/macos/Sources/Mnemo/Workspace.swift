@@ -16,6 +16,8 @@ enum WorkspaceDestination: String, Hashable {
 final class Workspace: ObservableObject {
     let launcher = LauncherSettings()
     @Published private(set) var core: MnemoCore?
+    @Published private(set) var browserAvailable = false
+    private var browserServer: BrowserServer?
     @Published private(set) var consent = CapturePolicy()
     @Published private(set) var captureBusy = false
     @Published var error: String?
@@ -31,6 +33,11 @@ final class Workspace: ObservableObject {
             let opened = try await Self.background { try MnemoCore.open(path: path) }
             consent = try await Self.background { try Self.decode(CapturePolicy.self, opened.captureConsent()) }
             core = opened
+            if !ProcessInfo.processInfo.arguments.contains("--smoke-launch") {
+                let directory = URL(fileURLWithPath: path).deletingLastPathComponent().path
+                browserServer = try? await Self.background { try opened.startBrowserBridge(directory: directory) }
+                browserAvailable = browserServer != nil
+            }
             await runLaunchSmokeIfRequested(opened)
         } catch {
             self.error = "Mnemo couldn’t open its local database."
@@ -166,3 +173,4 @@ final class Workspace: ObservableObject {
 
 // Every exported call retains the Rust object. The Rust worker serializes database access.
 extension MnemoCore: @unchecked Sendable {}
+extension BrowserServer: @unchecked Sendable {}
