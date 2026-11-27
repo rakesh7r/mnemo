@@ -51,6 +51,44 @@ impl Store {
         ).optional()?.ok_or(CoreError::NotFound)
     }
 
+    pub fn set_board_membership(
+        &mut self,
+        board: &str,
+        conversation: &str,
+        included: bool,
+    ) -> Result<()> {
+        let timestamp = now();
+        let tx = self.db.transaction()?;
+        require_active_board(&tx, board)?;
+        if included {
+            link_conversation_on(&tx, board, conversation, "manual", timestamp)?;
+        } else {
+            tx.execute(
+                "DELETE FROM board_conversations WHERE board_id=?1 AND conversation_id=?2",
+                params![board, conversation],
+            )?;
+        }
+        touch_board(&tx, board, timestamp)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn board_conversations(
+        &self,
+        board: &str,
+    ) -> Result<Vec<crate::conversations::Conversation>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT c.id,c.provider,c.source_kind,c.title,c.source_url,c.created_at,c.captured_at,
+                    c.updated_at,c.capture_state
+             FROM board_conversations b JOIN conversations c ON c.id=b.conversation_id
+             WHERE b.board_id=?1 ORDER BY b.added_at DESC,c.id",
+        )?;
+        let rows = query
+            .query_map([board], crate::conversations::conversation_from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
     pub fn list_boards(&self, archived: bool) -> Result<Vec<Board>> {
         let mut query = self.db.prepare_cached(
             "SELECT id,title,description,color,created_at,updated_at,archived_at FROM boards
@@ -117,6 +155,48 @@ pub(crate) fn exists(changed: usize) -> Result<()> {
     }
 }
 
+pub(crate) fn require_active_board(db: &Connection, id: &str) -> Result<()> {
+    let active: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM boards WHERE id=?1 AND archived_at IS NULL)",
+        [id],
+        |row| row.get(0),
+    )?;
+    if !active {
+        return Err(CoreError::NotFound);
+    }
+    Ok(())
+}
+
+pub(crate) fn touch_board(db: &Connection, board: &str, timestamp: i64) -> Result<()> {
+    exists(db.execute(
+        "UPDATE boards SET updated_at=?2 WHERE id=?1",
+        params![board, timestamp],
+    )?)
+}
+
+pub(crate) fn link_conversation_on(
+    db: &Connection,
+    board: &str,
+    conversation: &str,
+    origin: &str,
+    added_at: i64,
+) -> Result<()> {
+    let exists: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM conversations WHERE id=?1)",
+        [conversation],
+        |row| row.get(0),
+    )?;
+    if !exists {
+        return Err(CoreError::NotFound);
+    }
+    db.execute(
+        "INSERT INTO board_conversations(board_id,conversation_id,added_at,origin)
+         VALUES(?1,?2,?3,?4) ON CONFLICT(board_id,conversation_id) DO NOTHING",
+        params![board, conversation, added_at, origin],
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -150,5 +230,28 @@ pub(crate) mod tests {
         store.archive_board(&id, false).unwrap();
         assert_eq!(store.list_boards(false).unwrap()[0].color, "green");
         assert!(store.board(&id).unwrap().archived_at.is_none());
+    }
+
+    #[test]
+    fn membership_is_independent_of_original_conversation() {
+        use crate::conversations::tests::turn;
+        use crate::types::Provider;
+        let mut store = Store::memory().unwrap();
+        let id = store
+            .create_conversation(Provider::Gemini, "Fixture", &[turn("Same source")])
+            .unwrap();
+        let first = store.create_board("First", "", "blue").unwrap();
+        let second = store.create_board("Second", "", "blue").unwrap();
+        for board in [&first, &second, &first] {
+            store.set_board_membership(board, &id, true).unwrap();
+        }
+        assert_eq!(store.board_conversations(&first).unwrap().len(), 1);
+        assert_eq!(store.board_conversations(&second).unwrap()[0].id, id);
+        store.set_board_membership(&first, &id, false).unwrap();
+        assert!(store.board_conversations(&first).unwrap().is_empty());
+        assert_eq!(
+            store.conversation(&id).unwrap().messages[0].content,
+            "Same source"
+        );
     }
 }

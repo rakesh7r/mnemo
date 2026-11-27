@@ -1,7 +1,7 @@
 use crate::index_queue::queue_if_final;
 use crate::store::Store;
 use crate::types::{hash, normalize, now, CaptureMessage, CoreError, Provider, Result, Source};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -173,19 +173,7 @@ impl Store {
                 "SELECT id, provider, source_kind, title, source_url, created_at,
                     captured_at, updated_at, capture_state FROM conversations WHERE id = ?1",
                 [id],
-                |row| {
-                    Ok(Conversation {
-                        id: row.get(0)?,
-                        provider: row.get(1)?,
-                        source_kind: row.get(2)?,
-                        title: row.get(3)?,
-                        source_url: row.get(4)?,
-                        created_at: row.get(5)?,
-                        captured_at: row.get(6)?,
-                        updated_at: row.get(7)?,
-                        capture_state: row.get(8)?,
-                    })
-                },
+                conversation_from_row,
             )
             .optional()?
             .ok_or(CoreError::NotFound)?;
@@ -222,6 +210,20 @@ impl Store {
         }
         Ok(())
     }
+}
+
+pub(crate) fn conversation_from_row(row: &Row<'_>) -> rusqlite::Result<Conversation> {
+    Ok(Conversation {
+        id: row.get(0)?,
+        provider: row.get(1)?,
+        source_kind: row.get(2)?,
+        title: row.get(3)?,
+        source_url: row.get(4)?,
+        created_at: row.get(5)?,
+        captured_at: row.get(6)?,
+        updated_at: row.get(7)?,
+        capture_state: row.get(8)?,
+    })
 }
 
 #[cfg(test)]
