@@ -1,4 +1,7 @@
-use crate::types::{CaptureSnapshot, CoreError, Provider, Result, Source};
+use crate::conversations::insert_conversation;
+use crate::store::Store;
+use crate::types::{now, CaptureSnapshot, Completeness, CoreError, Provider, Result, Source};
+use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::HashSet;
 
 pub const MAX_CAPTURE_BYTES: usize = 8 * 1024 * 1024;
@@ -62,6 +65,116 @@ fn identity(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"-_.:".contains(&byte))
 }
 
+impl Store {
+    pub fn ingest_snapshot(&mut self, payload: &[u8]) -> Result<String> {
+        let event = decode_capture(payload)?;
+        let tx = self.db.transaction()?;
+        let timestamp = now();
+        let id = conversation_id(&tx, &event, timestamp)?;
+        let detail = {
+            let mut query = tx.prepare(
+                "SELECT id, source_message_key, ordinal, role, content FROM messages
+                 WHERE conversation_id = ?1 ORDER BY ordinal, id",
+            )?;
+            let rows = query
+                .query_map([&id], |row| {
+                    Ok(StoredTurn {
+                        id: row.get(0)?,
+                        key: row.get(1)?,
+                        ordinal: row.get(2)?,
+                        role: row.get(3)?,
+                        content: row.get(4)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            rows
+        };
+        let mut next_ordinal = detail
+            .last()
+            .map_or(0, |turn| turn.ordinal.saturating_add(1));
+        for (index, message) in event.messages.iter().enumerate() {
+            let ordinal = message.ordinal.unwrap_or(index as u32);
+            let existing = detail
+                .iter()
+                .find(|turn| match &message.source_message_key {
+                    Some(key) => turn.key.as_ref() == Some(key),
+                    None => {
+                        event.completeness == Completeness::Full
+                            && turn.key.is_none()
+                            && turn.ordinal == ordinal
+                            && turn.role == message.role.key()
+                            && turn.content == message.text
+                    }
+                });
+            if let Some(turn) = existing {
+                debug_assert!(!turn.id.is_empty());
+                continue;
+            }
+            let ordinal = if detail.is_empty() {
+                ordinal
+            } else {
+                next_ordinal
+            };
+            crate::conversations::insert_message(&tx, &id, ordinal, message, timestamp)?;
+            next_ordinal = next_ordinal.saturating_add(1);
+        }
+        tx.commit()?;
+        Ok(id)
+    }
+}
+
+struct StoredTurn {
+    id: String,
+    key: Option<String>,
+    ordinal: u32,
+    role: String,
+    content: String,
+}
+
+fn conversation_id(db: &Connection, event: &CaptureSnapshot, timestamp: i64) -> Result<String> {
+    let provider = event.provider.key();
+    let source = event.source_kind.key();
+    let stable: Option<String> = match &event.source_key {
+        Some(key) => db.query_row(
+            "SELECT id FROM conversations WHERE provider = ?1 AND source_kind = ?2 AND source_key = ?3",
+            params![provider, source, key], |row| row.get(0),
+        ).optional()?,
+        None => None,
+    };
+    let alias: Option<(String, Option<String>)> = db.query_row(
+        "SELECT c.id, c.source_key FROM capture_aliases a JOIN conversations c ON c.id = a.conversation_id
+         WHERE a.provider = ?1 AND a.source_kind = ?2 AND a.session_key = ?3",
+        params![provider, source, event.session_key],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    ).optional()?;
+    let id = match (stable, alias) {
+        (Some(id), _) => id,
+        (None, Some((id, previous_key)))
+            if event.source_key.is_none() || previous_key == event.source_key =>
+        {
+            id
+        }
+        _ => insert_conversation(
+            db,
+            event.provider,
+            event.source_kind,
+            event.source_key.as_deref(),
+            event.title.as_deref().unwrap_or("Untitled conversation"),
+            event.source_url.as_deref(),
+            None,
+            timestamp,
+            event.completeness.key(),
+        )?,
+    };
+    db.execute(
+        "INSERT INTO capture_aliases (provider, source_kind, session_key, conversation_id)
+         VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(provider, source_kind, session_key) DO UPDATE SET conversation_id=excluded.conversation_id",
+        params![provider, source, event.session_key, id],
+    )?;
+    Ok(id)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -106,5 +219,28 @@ pub(crate) mod tests {
         );
         event.schema_version = 2;
         assert!(decode_capture(&serde_json::to_vec(&event).unwrap()).is_err());
+    }
+
+    #[test]
+    fn replay_preserves_repeated_turns_and_keeps_provider_identities_separate() {
+        let mut store = Store::memory().unwrap();
+        let mut event = snapshot();
+        event.messages.push(turn("Fixture"));
+        let bytes = serde_json::to_vec(&event).unwrap();
+        let id = store.ingest_snapshot(&bytes).unwrap();
+        for _ in 0..10 {
+            assert_eq!(store.ingest_snapshot(&bytes).unwrap(), id);
+        }
+        let detail = store.conversation(&id).unwrap();
+        assert_eq!(detail.messages.len(), 2);
+        assert_ne!(detail.messages[0].id, detail.messages[1].id);
+        event.provider = Provider::Claude;
+        event.source_url = None;
+        assert_ne!(
+            store
+                .ingest_snapshot(&serde_json::to_vec(&event).unwrap())
+                .unwrap(),
+            id
+        );
     }
 }
