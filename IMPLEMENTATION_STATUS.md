@@ -14,7 +14,7 @@ PARTIAL indicates that an acceptance criterion remains unverified or incomplete.
 | T02 | Initialize workspace, Swift app project, scripts and pinned dependencies | `cargo check` and Swift project build succeed where toolchain exists | PASS | `CARGO_HOME="$PWD/.cargo-cache" cargo check --manifest-path core/Cargo.toml --locked` and `CLANG_MODULE_CACHE_PATH="$PWD/apps/macos/.build/clang-cache" swift build --package-path apps/macos --manifest-cache none --disable-sandbox` passed. |
 | T03 | Define shared types and error codes | Serialization round-trip tests for all providers/roles; invalid enums rejected | PASS | `scripts/test.sh`: 1 Rust test passed; provider and role enum round trips and rejection verified. |
 | T04 | Create versioned SQLite migrations | Fresh DB and reopen tests pass; FK enforcement verified | PASS | `scripts/test.sh`: 2 Rust tests passed; migration persisted on reopen, foreign key rejected an orphan, and database mode was 0600. |
-| T05 | Implement conversation/message CRUD | Insert/read/update/delete integration test passes | PENDING | — |
+| T05 | Implement conversation/message CRUD | Insert/read/update/delete integration test passes | PASS | `CARGO_HOME="$PWD/.cargo-cache" scripts/test.sh`: 3 tests passed; raw Unicode/Markdown, revision increment, stable ID and cascade deletion verified. |
 | T06 | Implement snapshot validation | Reject oversized, malformed and disallowed-origin fixtures | PENDING | — |
 | T07 | Implement identity reconciliation | Replay same snapshot 10 times yields same row counts; repeated identical turns remain distinct | PENDING | — |
 | T08 | Handle streaming, revisions and partial snapshots | 20 incremental updates produce one message; partial snapshot preserves older turns | PENDING | — |

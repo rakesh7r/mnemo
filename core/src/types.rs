@@ -47,7 +47,9 @@ impl Provider {
         if prefix != allowed_prefix
             || id.is_empty()
             || id.len() > 128
-            || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
         {
             return None;
         }
@@ -189,7 +191,10 @@ impl From<rusqlite::Error> for CoreError {
 pub type Result<T> = std::result::Result<T, CoreError>;
 
 pub fn normalize(text: &str) -> String {
-    text.replace("\r\n", "\n").replace('\r', "\n").nfc().collect()
+    text.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .nfc()
+        .collect()
 }
 
 pub fn hash(text: &str) -> String {
@@ -208,7 +213,12 @@ mod tests {
 
     #[test]
     fn wire_enums_round_trip_and_reject_unknown_values() {
-        for provider in [Provider::Chatgpt, Provider::Claude, Provider::Gemini, Provider::Unknown] {
+        for provider in [
+            Provider::Chatgpt,
+            Provider::Claude,
+            Provider::Gemini,
+            Provider::Unknown,
+        ] {
             let json = serde_json::to_string(&provider).unwrap();
             assert_eq!(serde_json::from_str::<Provider>(&json).unwrap(), provider);
         }

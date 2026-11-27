@@ -11,16 +11,27 @@ pub struct Store {
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
-        let directory = path.parent().filter(|path| !path.as_os_str().is_empty())
+        let directory = path
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
             .ok_or(CoreError::InvalidInput)?;
-        fs::DirBuilder::new().recursive(true).mode(0o700).create(directory)
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(directory)
             .map_err(|_| CoreError::Storage)?;
         let metadata = fs::symlink_metadata(directory).map_err(|_| CoreError::Storage)?;
         if !metadata.is_dir() || metadata.mode() & 0o077 != 0 {
             return Err(CoreError::Storage);
         }
-        match OpenOptions::new().write(true).create_new(true).mode(0o600).open(path) {
-            Ok(file) => file.set_permissions(fs::Permissions::from_mode(0o600))
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+        {
+            Ok(file) => file
+                .set_permissions(fs::Permissions::from_mode(0o600))
                 .map_err(|_| CoreError::Storage)?,
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                 let metadata = fs::symlink_metadata(path).map_err(|_| CoreError::Storage)?;
@@ -30,7 +41,10 @@ impl Store {
             }
             Err(_) => return Err(CoreError::Storage),
         }
-        Self::configure(Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?)
+        Self::configure(Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE,
+        )?)
     }
 
     pub fn memory() -> Result<Self> {
@@ -39,7 +53,9 @@ impl Store {
 
     fn configure(mut db: Connection) -> Result<Self> {
         db.busy_timeout(Duration::from_secs(5))?;
-        db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA secure_delete=ON;")?;
+        db.execute_batch(
+            "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA secure_delete=ON;",
+        )?;
         let migration = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let version: i64 = migration.pragma_query_value(None, "user_version", |row| row.get(0))?;
         match version {
@@ -84,8 +100,21 @@ pub(crate) mod tests {
         let directory = TestDirectory::new();
         drop(Store::open(&directory.db()).unwrap());
         let store = Store::open(&directory.db()).unwrap();
-        assert_eq!(store.db.query_row("SELECT version FROM schema_migrations", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
-        assert!(store.db.execute("INSERT INTO capture_aliases VALUES ('claude','native','session','missing')", []).is_err());
+        assert_eq!(
+            store
+                .db
+                .query_row("SELECT version FROM schema_migrations", [], |r| r
+                    .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        assert!(store
+            .db
+            .execute(
+                "INSERT INTO capture_aliases VALUES ('claude','native','session','missing')",
+                []
+            )
+            .is_err());
         assert_eq!(fs::metadata(directory.db()).unwrap().mode() & 0o777, 0o600);
     }
 }
