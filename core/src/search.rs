@@ -41,12 +41,16 @@ impl Store {
                     break;
                 }
                 let text = &job.content[offsets[start]..offsets[end]];
-                insert_keyword_chunk(db, job, index, start, end, text, &title)?;
+                insert_search_chunk(db, job, index, "keyword", start, end, text, &title)?;
                 if end == offsets.len() - 1 {
                     break;
                 }
                 start = end - 256;
             }
+            db.execute(
+                "UPDATE index_jobs SET state = 'waiting_model' WHERE id = ?1",
+                [&job.id],
+            )?;
             Ok(())
         })
     }
@@ -116,10 +120,11 @@ impl Store {
     }
 }
 
-fn insert_keyword_chunk(
+pub(crate) fn insert_search_chunk(
     db: &Connection,
     job: &IndexJob,
     index: usize,
+    model: &str,
     start: usize,
     end: usize,
     text: &str,
@@ -127,8 +132,8 @@ fn insert_keyword_chunk(
 ) -> Result<()> {
     db.execute(
         "INSERT INTO chunks(message_id, revision, chunk_index, start_offset, end_offset, text, model_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'keyword')",
-        params![job.message_id, job.revision, index, start, end, text],
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![job.message_id, job.revision, index, start, end, text, model],
     )?;
     db.execute(
         "INSERT INTO chunk_fts(rowid, text, title) VALUES (?1, ?2, ?3)",

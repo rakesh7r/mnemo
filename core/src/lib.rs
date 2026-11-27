@@ -3,6 +3,7 @@ pub mod chunking;
 pub mod conversations;
 pub mod embeddings;
 pub mod index_queue;
+pub mod indexing;
 pub mod search;
 pub mod store;
 pub mod types;

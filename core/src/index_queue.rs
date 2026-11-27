@@ -28,14 +28,27 @@ pub(crate) fn queue_if_final(db: &Connection, message_id: &str) -> Result<()> {
 
 impl Store {
     pub fn claim_index_job(&mut self, timestamp: i64) -> Result<Option<IndexJob>> {
+        self.claim_job(timestamp, "pending", "running")
+    }
+
+    pub(crate) fn claim_embedding_job(&mut self, timestamp: i64) -> Result<Option<IndexJob>> {
+        self.claim_job(timestamp, "waiting_model", "embedding")
+    }
+
+    fn claim_job(
+        &mut self,
+        timestamp: i64,
+        pending: &str,
+        active: &str,
+    ) -> Result<Option<IndexJob>> {
         let tx = self.db.transaction()?;
         let job = tx
             .query_row(
                 "SELECT j.id, j.message_id, j.revision, m.content FROM index_jobs j
              JOIN messages m ON m.id = j.message_id AND m.revision = j.revision
-             WHERE j.state = 'pending' AND j.next_attempt_at <= ?1 AND m.status = 'final'
+             WHERE j.state = ?2 AND j.next_attempt_at <= ?1 AND m.status = 'final'
              ORDER BY j.next_attempt_at, m.captured_at, j.id LIMIT 1",
-                [timestamp],
+                params![timestamp, pending],
                 |row| {
                     Ok(IndexJob {
                         id: row.get(0)?,
@@ -48,8 +61,8 @@ impl Store {
             .optional()?;
         if let Some(job) = &job {
             tx.execute(
-                "UPDATE index_jobs SET state = 'running' WHERE id = ?1",
-                [&job.id],
+                "UPDATE index_jobs SET state = ?2 WHERE id = ?1",
+                params![job.id, active],
             )?;
         }
         tx.commit()?;
@@ -61,12 +74,29 @@ impl Store {
         job: &IndexJob,
         write: impl FnOnce(&Connection) -> Result<()>,
     ) -> Result<()> {
+        self.finish_job(job, "running", write)
+    }
+
+    pub(crate) fn finish_embedding_job(
+        &mut self,
+        job: &IndexJob,
+        write: impl FnOnce(&Connection) -> Result<()>,
+    ) -> Result<()> {
+        self.finish_job(job, "embedding", write)
+    }
+
+    fn finish_job(
+        &mut self,
+        job: &IndexJob,
+        active: &str,
+        write: impl FnOnce(&Connection) -> Result<()>,
+    ) -> Result<()> {
         let tx = self.db.transaction()?;
         let changed = tx.execute(
             "UPDATE index_jobs SET state = 'done', error_code = NULL WHERE id = ?1
-             AND message_id = ?2 AND revision = ?3 AND state = 'running'
+             AND message_id = ?2 AND revision = ?3 AND state = ?4
              AND EXISTS (SELECT 1 FROM messages WHERE id = ?2 AND revision = ?3 AND status = 'final')",
-            params![job.id, job.message_id, job.revision],
+            params![job.id, job.message_id, job.revision, active],
         )?;
         if changed != 1 {
             return Err(CoreError::NotFound);
@@ -79,9 +109,10 @@ impl Store {
     pub fn retry_index_job(&mut self, job: &IndexJob, timestamp: i64) -> Result<()> {
         self.db.execute(
             "UPDATE index_jobs SET attempts = attempts + 1, error_code = 'index_failed',
-             state = CASE WHEN attempts >= 2 THEN 'failed' ELSE 'pending' END,
+             state = CASE WHEN attempts >= 2 THEN 'failed'
+                          WHEN state = 'embedding' THEN 'waiting_model' ELSE 'pending' END,
              next_attempt_at = ?2 + (1000 << min(attempts, 2))
-             WHERE id = ?1 AND state = 'running'",
+             WHERE id = ?1 AND state IN ('running', 'embedding')",
             params![job.id, timestamp],
         )?;
         Ok(())

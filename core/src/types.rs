@@ -168,6 +168,7 @@ pub enum CoreError {
     ModelUnavailable,
     ModelIntegrity,
     ConsentRequired,
+    Cancelled,
     NotFound,
 }
 
@@ -179,6 +180,7 @@ impl std::fmt::Display for CoreError {
             Self::ModelUnavailable => "Local embedding model or runtime unavailable",
             Self::ModelIntegrity => "Local embedding model failed integrity checks",
             Self::ConsentRequired => "Capture consent required",
+            Self::Cancelled => "Operation cancelled",
             Self::NotFound => "Local record not found",
         })
     }
