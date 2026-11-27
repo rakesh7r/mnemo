@@ -122,7 +122,7 @@ impl Transcript {
                 self.session = uuid(item["id"].as_str());
                 self.created = timestamp(item["timestamp"].as_str());
                 self.project = self.project_label(&item["cwd"]);
-                self.generated = item["originator"]
+                self.generated |= item["originator"]
                     .as_str()
                     .is_some_and(|name| name.to_ascii_lowercase().contains("mnemo"));
             }
@@ -273,6 +273,14 @@ impl Transcript {
         let preview = self.preview()?;
         let (provider, source_kind, _) = self.kind.source();
         let tx = store.db.transaction()?;
+        let excluded: bool=tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM excluded_cli_sessions WHERE source_kind=?1 AND session_id=?2)",
+            params![self.kind.key(),preview.session],|row|row.get(0),
+        )?;
+        if excluded {
+            return Err(CoreError::ConsentRequired);
+        }
+
         let time = |value: Option<&str>| -> Result<Option<i64>> {
             Ok(tx.query_row(
                 "SELECT CAST(unixepoch(?1,'subsec')*1000 AS INTEGER)",
@@ -315,6 +323,16 @@ impl Transcript {
     }
 }
 
+impl Store {
+    pub fn exclude_cli_session(&mut self, kind: CliKind, session: &str) -> Result<()> {
+        let session = uuid(Some(session)).ok_or(CoreError::InvalidInput)?;
+        self.db.execute(
+            "INSERT OR IGNORE INTO excluded_cli_sessions(source_kind,session_id) VALUES(?1,?2)",
+            params![kind.key(), session],
+        )?;
+        Ok(())
+    }
+}
 fn uuid(value: Option<&str>) -> Option<String> {
     Uuid::parse_str(value?).ok().map(|id| id.to_string())
 }
@@ -375,5 +393,24 @@ mod tests {
         assert_eq!(detail.messages.len(), 2);
         assert_eq!(detail.messages[1].content, "Fixture reply");
         assert!(detail.messages[0].created_at.is_some());
+    }
+
+    #[test]
+    fn generated_and_unidentified_cli_sessions_fail_closed() {
+        let data = include_str!("../../fixtures/codex-synthetic.jsonl");
+        let generated = data.replace("codex_cli_rs", "mnemo");
+        assert!(Transcript::parse(CliKind::Codex, generated.as_bytes(), false).is_err());
+        let unknown = data.replace("12345678-1234-4234-8000-123456789abc", "unknown");
+        assert!(Transcript::parse(CliKind::Codex, unknown.as_bytes(), false).is_err());
+        let approved = Transcript::parse(CliKind::Codex, data.as_bytes(), false).unwrap();
+        let mut store = Store::memory().unwrap();
+        store
+            .exclude_cli_session(CliKind::Codex, &approved.preview().unwrap().session)
+            .unwrap();
+        assert!(matches!(
+            approved.commit(&mut store),
+            Err(CoreError::ConsentRequired)
+        ));
+        assert!(store.search_keywords("", 0, 20).unwrap().is_empty());
     }
 }
