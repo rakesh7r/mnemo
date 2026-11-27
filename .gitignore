@@ -1,0 +1,5 @@
+/core/target/
+/.cargo-cache/
+/apps/macos/.build/
+/dist/
+/browser-extension/node_modules/
