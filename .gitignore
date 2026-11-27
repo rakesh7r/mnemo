@@ -3,3 +3,5 @@
 /apps/macos/.build/
 /dist/
 /browser-extension/node_modules/
+/browser-extension/build/
+/browser-extension/.npm-cache/

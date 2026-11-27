@@ -19,3 +19,4 @@ swiftc -target arm64-apple-macosx14.0 -module-cache-path "$output/clang-cache" \
   "$root/apps/macos/Sources/Mnemo/GeminiAXAdapter.swift" \
   "$root/apps/macos/Sources/Mnemo/NativeCaptureScheduler.swift" "$root/apps/macos/Tests/AXSmoke.swift" -o "$output/ax-smoke"
 "$output/ax-smoke"
+npm --prefix "$root/browser-extension" test

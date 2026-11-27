@@ -7,3 +7,4 @@ rustc --version
 cargo --version
 node --version
 cargo fetch --locked --manifest-path "$root/core/Cargo.toml"
+npm --prefix "$root/browser-extension" ci --ignore-scripts --no-audit --no-fund

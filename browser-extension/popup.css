@@ -1,0 +1,6 @@
+:root { color-scheme: light dark; }
+body { font: 14px system-ui, sans-serif; width: 300px; margin: 0; padding: 18px; }
+h1 { font-size: 21px; margin: 0 0 12px; }
+p { line-height: 1.45; }
+.provider { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 7px 0; }
+button { font: inherit; padding: 5px 9px; }
