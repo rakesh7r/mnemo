@@ -3,11 +3,16 @@ use crate::indexing::IndexWorker;
 use crate::search::SearchFilter;
 use crate::types::{CoreError, Provider, Result, Source};
 use serde::Serialize;
-use std::{path::PathBuf, sync::Arc};
+use std::path::PathBuf;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
 
 #[derive(uniffi::Object)]
 pub struct MnemoCore {
     worker: IndexWorker,
+    import_cancel: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 #[uniffi::export]
@@ -16,6 +21,7 @@ impl MnemoCore {
     pub fn open(path: String) -> Result<Arc<Self>> {
         Ok(Arc::new(Self {
             worker: IndexWorker::start(PathBuf::from(path))?,
+            import_cancel: Mutex::new(None),
         }))
     }
 
@@ -48,6 +54,51 @@ impl MnemoCore {
         };
         self.worker
             .call(move |store, _| json(&store.set_capture_source(provider, source)?))
+    }
+
+    pub fn preview_import(&self, path: String) -> Result<String> {
+        json(crate::import::ImportPlan::read(&PathBuf::from(path))?.preview())
+    }
+
+    pub fn import_conversations(&self, path: String, fingerprint: String) -> Result<u32> {
+        let cancel = Arc::new(AtomicBool::new(false));
+        {
+            let mut active = self.import_cancel.lock().map_err(|_| CoreError::Storage)?;
+            if active.is_some() {
+                return Err(CoreError::InvalidInput);
+            }
+            *active = Some(Arc::clone(&cancel));
+        }
+        let result = crate::import::ImportPlan::read(&PathBuf::from(path)).and_then(|plan| {
+            self.worker
+                .call(move |store, _| plan.commit(store, &fingerprint, &cancel))
+        });
+        *self.import_cancel.lock().map_err(|_| CoreError::Storage)? = None;
+        result
+    }
+
+    pub fn cancel_import(&self) -> Result<()> {
+        if let Some(cancel) = self
+            .import_cancel
+            .lock()
+            .map_err(|_| CoreError::Storage)?
+            .as_ref()
+        {
+            cancel.store(true, Ordering::Release);
+        }
+        Ok(())
+    }
+
+    pub fn paste_conversation(
+        &self,
+        provider: String,
+        title: String,
+        user: String,
+        assistant: String,
+    ) -> Result<String> {
+        let provider = parse_provider(&provider)?;
+        self.worker
+            .call(move |store, _| store.paste_conversation(provider, title, user, assistant))
     }
 
     pub fn search(

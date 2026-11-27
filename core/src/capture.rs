@@ -76,90 +76,95 @@ impl Store {
 
     pub(crate) fn reconcile_snapshot(&mut self, event: CaptureSnapshot) -> Result<String> {
         let tx = self.db.transaction()?;
-        let timestamp = now();
-        let id = conversation_id(&tx, &event, timestamp)?;
-        let detail = {
-            let mut query = tx.prepare(
-                "SELECT id, source_message_key, ordinal, role, content, status FROM messages
+        let id = reconcile_on(&tx, event)?;
+        tx.commit()?;
+        Ok(id)
+    }
+}
+
+pub(crate) fn reconcile_on(tx: &Connection, event: CaptureSnapshot) -> Result<String> {
+    let timestamp = now();
+    let id = conversation_id(tx, &event, timestamp)?;
+    let detail = {
+        let mut query = tx.prepare(
+            "SELECT id, source_message_key, ordinal, role, content, status FROM messages
                  WHERE conversation_id = ?1 ORDER BY ordinal, id",
-            )?;
-            let rows = query
-                .query_map([&id], |row| {
-                    Ok(StoredTurn {
-                        id: row.get(0)?,
-                        key: row.get(1)?,
-                        ordinal: row.get(2)?,
-                        role: row.get(3)?,
-                        content: row.get(4)?,
-                        status: row.get(5)?,
-                    })
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            rows
-        };
-        let mut next_ordinal = detail
-            .last()
-            .map_or(0, |turn| turn.ordinal.saturating_add(1));
-        let mut changed = detail.is_empty();
-        let mut ambiguous = false;
-        for (index, message) in event.messages.iter().enumerate() {
-            let ordinal = message.ordinal.unwrap_or(index as u32);
-            let mut candidates = detail
-                .iter()
-                .filter(|turn| match &message.source_message_key {
-                    Some(key) => turn.key.as_ref() == Some(key),
-                    None => {
-                        let has_position =
-                            event.completeness == Completeness::Full || message.ordinal.is_some();
-                        has_position
-                            && turn.key.is_none()
-                            && turn.ordinal == ordinal
-                            && turn.role == message.role.key()
-                            && (turn.content == message.text
-                                || (turn.status == "streaming"
-                                    && message.text.starts_with(&turn.content)))
-                    }
-                });
-            let first = candidates.next();
-            if let Some(turn) = first.filter(|_| candidates.next().is_none()) {
-                if turn.content != message.text
-                    || turn.role != message.role.key()
-                    || turn.status != message.status.key()
-                {
-                    update_message(&tx, &turn.id, message, timestamp)?;
-                    changed = true;
+        )?;
+        let rows = query
+            .query_map([&id], |row| {
+                Ok(StoredTurn {
+                    id: row.get(0)?,
+                    key: row.get(1)?,
+                    ordinal: row.get(2)?,
+                    role: row.get(3)?,
+                    content: row.get(4)?,
+                    status: row.get(5)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows
+    };
+    let mut next_ordinal = detail
+        .last()
+        .map_or(0, |turn| turn.ordinal.saturating_add(1));
+    let mut changed = detail.is_empty();
+    let mut ambiguous = false;
+    for (index, message) in event.messages.iter().enumerate() {
+        let ordinal = message.ordinal.unwrap_or(index as u32);
+        let mut candidates = detail
+            .iter()
+            .filter(|turn| match &message.source_message_key {
+                Some(key) => turn.key.as_ref() == Some(key),
+                None => {
+                    let has_position =
+                        event.completeness == Completeness::Full || message.ordinal.is_some();
+                    has_position
+                        && turn.key.is_none()
+                        && turn.ordinal == ordinal
+                        && turn.role == message.role.key()
+                        && (turn.content == message.text
+                            || (turn.status == "streaming"
+                                && message.text.starts_with(&turn.content)))
                 }
-                continue;
+            });
+        let first = candidates.next();
+        if let Some(turn) = first.filter(|_| candidates.next().is_none()) {
+            if turn.content != message.text
+                || turn.role != message.role.key()
+                || turn.status != message.status.key()
+            {
+                update_message(tx, &turn.id, message, timestamp)?;
+                changed = true;
             }
-            ambiguous |= first.is_some()
-                || (!detail.is_empty()
-                    && message.source_message_key.is_none()
-                    && (event.completeness != Completeness::Full
-                        || detail.iter().any(|turn| turn.ordinal == ordinal)));
-            let position = if detail.is_empty() {
-                ordinal
-            } else {
-                next_ordinal
-            };
-            insert_message(&tx, &id, position, message, timestamp)?;
-            next_ordinal = next_ordinal.saturating_add(1);
-            changed = true;
+            continue;
         }
-        if changed {
-            let state = if ambiguous {
-                "partial"
-            } else {
-                event.completeness.key()
-            };
-            tx.execute(
+        ambiguous |= first.is_some()
+            || (!detail.is_empty()
+                && message.source_message_key.is_none()
+                && (event.completeness != Completeness::Full
+                    || detail.iter().any(|turn| turn.ordinal == ordinal)));
+        let position = if detail.is_empty() {
+            ordinal
+        } else {
+            next_ordinal
+        };
+        insert_message(tx, &id, position, message, timestamp)?;
+        next_ordinal = next_ordinal.saturating_add(1);
+        changed = true;
+    }
+    if changed {
+        let state = if ambiguous {
+            "partial"
+        } else {
+            event.completeness.key()
+        };
+        tx.execute(
                 "UPDATE conversations SET title = COALESCE(?2, title), source_url = COALESCE(?3, source_url),
                  updated_at = ?4, capture_state = ?5 WHERE id = ?1",
                 params![id, event.title, event.source_url, timestamp, state],
             )?;
-        }
-        tx.commit()?;
-        Ok(id)
     }
+    Ok(id)
 }
 
 struct StoredTurn {
