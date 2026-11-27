@@ -262,3 +262,117 @@ pub(crate) mod tests {
         ));
     }
 }
+
+use crate::evidence::link_source;
+use crate::knowledge::link_item;
+use crate::structured::{validate_items, ValidatedItem};
+use crate::types::{hash, normalize};
+
+impl Store {
+    pub fn run_board_extraction(
+        &mut self,
+        provider: &impl IntelligenceProvider,
+        cancel: &AtomicBool,
+    ) -> Result<bool> {
+        self.run_extraction(provider, cancel, |db, job, response| {
+            let items = validate_items(response, &job.request.sources)?;
+            persist_items(db, &job.board_id, items)
+        })
+    }
+}
+
+fn persist_items(db: &Connection, board: &str, items: Vec<ValidatedItem>) -> Result<()> {
+    for item in items {
+        let mut spans: Vec<_> = item
+            .evidence
+            .iter()
+            .map(|source| {
+                (
+                    &source.message_id,
+                    source.revision,
+                    source.start_offset,
+                    source.end_offset,
+                )
+            })
+            .collect();
+        spans.sort_unstable();
+        spans.dedup();
+        let key = serde_json::to_string(&(
+            item.kind.key(),
+            normalize(&item.title).to_lowercase(),
+            spans,
+        ))
+        .map_err(|_| CoreError::InvalidInput)?;
+        let fingerprint = hash(&key);
+        let existing: Option<String> = db
+            .query_row(
+                "SELECT id FROM knowledge_items WHERE extraction_fingerprint=?1",
+                [&fingerprint],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let id = if let Some(existing) = existing {
+            existing
+        } else {
+            let id = Uuid::new_v4().to_string();
+            db.execute(
+                "INSERT INTO knowledge_items(id,kind,title,body,origin,review_state,created_at,updated_at,intent,extraction_fingerprint)
+                 VALUES(?1,?2,?3,?4,'extracted','suggested',?5,?5,?6,?7)",
+                params![id,item.kind.key(),item.title,item.body,now(),item.intent.key(),fingerprint],
+            )?;
+            for span in &item.evidence {
+                link_source(db, &id, span)?;
+            }
+            id
+        };
+        link_item(db, board, &id)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::tests::Fixture;
+    use super::*;
+    use crate::{conversations::tests::turn, store::tests::TestDirectory, types::Provider};
+    use serde_json::json;
+
+    #[test]
+    fn confirmed_or_rejected_extraction_is_never_overwritten_on_rerun() {
+        let dir = TestDirectory::new();
+        let mut store = Store::open(&dir.db()).unwrap();
+        let board = store.create_board("Fixture", "", "blue").unwrap();
+        let chat = store
+            .create_conversation(Provider::Unknown, "Synthetic", &[turn("I will test it.")])
+            .unwrap();
+        let id = store.conversation(&chat).unwrap().messages.remove(0).id;
+        store.set_board_membership(&board, &chat, true).unwrap();
+        store.set_capture_paused(false).unwrap();
+        let value = json!({"items":[{"kind":"task","title":"Fixture task","body":"Initial","intent":"user_commitment",
+            "evidence":[{"message_id":id,"revision":1,"quote":"I will test it."}]}]});
+        store.enqueue_extraction(&board, &id, "test-model").unwrap();
+        assert!(store
+            .run_board_extraction(&Fixture(value.clone()), &AtomicBool::new(false))
+            .unwrap());
+        let item = store.board_items(&board).unwrap().remove(0);
+        assert_eq!(item.review_state, "suggested");
+        assert!(item.task_state.is_none());
+        store.review_item(&board, &item.id, true).unwrap();
+        assert_eq!(store.board_tasks(&board, true).unwrap().len(), 1);
+        store
+            .edit_item(&board, &item.id, "Corrected", "User correction")
+            .unwrap();
+        store.review_item(&board, &item.id, false).unwrap();
+        store.set_capture_paused(false).unwrap();
+        store.enqueue_extraction(&board, &id, "test-model").unwrap();
+        store
+            .run_board_extraction(&Fixture(value), &AtomicBool::new(false))
+            .unwrap();
+        drop(store);
+        let store = Store::open(&dir.db()).unwrap();
+        let items = store.board_items(&board).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].body, "User correction");
+        assert_eq!(items[0].review_state, "rejected");
+    }
+}

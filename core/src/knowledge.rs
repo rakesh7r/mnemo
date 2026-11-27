@@ -122,6 +122,46 @@ impl Store {
         Ok(())
     }
 
+    pub fn review_item(&mut self, board: &str, id: &str, confirm: bool) -> Result<()> {
+        let tx = self.db.transaction()?;
+        require_active_board(&tx, board)?;
+        require_item(&tx, board, id)?;
+        if confirm {
+            let evidence = item_sources(&tx, id)?;
+            if evidence.is_empty() || evidence.iter().any(|item| item.quote.is_none()) {
+                return Err(CoreError::InvalidInput);
+            }
+        }
+        let timestamp = now();
+        let state = if confirm { "confirmed" } else { "rejected" };
+        exists(tx.execute(
+            "UPDATE knowledge_items SET review_state=?2,
+             task_state=CASE WHEN ?2='confirmed' AND kind='task' THEN COALESCE(task_state,'open') ELSE NULL END,
+             updated_at=?3 WHERE id=?1 AND origin='extracted'",
+            params![id,state,timestamp],
+        )?)?;
+        touch_item_boards(&tx, id, timestamp)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn convert_item_to_note(&mut self, board: &str, id: &str) -> Result<()> {
+        let tx = self.db.transaction()?;
+        require_active_board(&tx, board)?;
+        require_item(&tx, board, id)?;
+        let timestamp = now();
+        exists(tx.execute(
+            "UPDATE knowledge_items SET origin='manual',kind='note',review_state='confirmed',
+             task_state=NULL,due_at=NULL,intent=NULL,extraction_fingerprint=NULL,updated_at=?2
+             WHERE id=?1 AND origin='extracted'",
+            params![id, timestamp],
+        )?)?;
+        tx.execute("DELETE FROM knowledge_sources WHERE item_id=?1", [id])?;
+        touch_item_boards(&tx, id, timestamp)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn order_items(&mut self, board: &str, items: &[String]) -> Result<()> {
         let tx = self.db.transaction()?;
         require_active_board(&tx, board)?;
@@ -244,7 +284,7 @@ pub(crate) fn link_item(db: &Connection, board: &str, item: &str) -> Result<()> 
     Ok(())
 }
 
-fn touch_item_boards(db: &Connection, item: &str, timestamp: i64) -> Result<()> {
+pub(crate) fn touch_item_boards(db: &Connection, item: &str, timestamp: i64) -> Result<()> {
     db.execute(
         "UPDATE boards SET updated_at=?2 WHERE id IN (SELECT board_id FROM board_items WHERE item_id=?1)",
         params![item,timestamp],
