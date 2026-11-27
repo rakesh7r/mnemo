@@ -56,7 +56,7 @@ PARTIAL indicates that an acceptance criterion remains unverified or incomplete.
 | T44 | Board CRUD and archive | Create/rename/archive/restore persists after restart | PASS | `cargo test --locked --manifest-path core/Cargo.toml boards_persist_rename_archive_and_restore`: persisted create, rename, description/color edits, archive and restore across restart. |
 | T45 | Conversation membership | One chat belongs to two boards; unpin leaves source intact | PASS | `cargo test --locked --manifest-path core/Cargo.toml membership_is_independent` passed. Linking is idempotent and unlinking one board preserves the source and other membership. |
 | T46 | Excerpt pins | Unicode offsets resolve exactly; edited source invalidates pin | PASS | `cargo test --locked --manifest-path core/Cargo.toml excerpt_uses_unicode` passed. Emoji and decomposed Unicode span resolves exactly; edited source invalidates the pin and stale revisions are rejected. |
-| T47 | Board merge/delete | Union preserves memberships; deleting board preserves chats | PENDING | — |
+| T47 | Board merge/delete | Union preserves memberships; deleting board preserves chats | PASS | `cargo test --locked --manifest-path core/Cargo.toml merge_unions_memberships` passed. Merge requires confirmation, moves pins without changing IDs, unions memberships and archives source. Board deletion leaves original chats. |
 | T48 | Manual knowledge cards | All six kinds persist and edit correctly | PENDING | — |
 | T49 | Task lifecycle | Only confirmed tasks enter open list; completion survives restart | PENDING | — |
 | T50 | Source evidence validation | Invalid IDs, revisions and spans rejected | PENDING | — |

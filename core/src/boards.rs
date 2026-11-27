@@ -54,6 +54,57 @@ impl Store {
         )?)
     }
 
+    pub fn delete_board(&mut self, id: &str) -> Result<()> {
+        exists(self.db.execute("DELETE FROM boards WHERE id=?1", [id])?)
+    }
+
+    pub fn merge_boards(&mut self, source: &str, target: &str, confirmed: bool) -> Result<()> {
+        if !confirmed || source == target {
+            return Err(CoreError::InvalidInput);
+        }
+        let tx = self.db.transaction()?;
+        require_active_board(&tx, source)?;
+        require_active_board(&tx, target)?;
+        tx.execute(
+            "INSERT INTO board_conversations(board_id,conversation_id,added_at,origin)
+             SELECT ?2,conversation_id,added_at,origin FROM board_conversations WHERE board_id=?1
+             ON CONFLICT(board_id,conversation_id) DO NOTHING",
+            params![source, target],
+        )?;
+        let pin_offset: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(position)+1,0) FROM board_pins WHERE board_id=?1",
+            [target],
+            |row| row.get(0),
+        )?;
+        tx.execute(
+            "UPDATE board_pins SET board_id=?2, position=position+?3 WHERE board_id=?1",
+            params![source, target, pin_offset],
+        )?;
+        let item_offset: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(position)+1,0) FROM board_items WHERE board_id=?1",
+            [target],
+            |row| row.get(0),
+        )?;
+        tx.execute(
+            "INSERT INTO board_items(board_id,item_id,position)
+             SELECT ?2,item_id,position+?3 FROM board_items WHERE board_id=?1
+             ON CONFLICT(board_id,item_id) DO NOTHING",
+            params![source, target, item_offset],
+        )?;
+        tx.execute(
+            "DELETE FROM board_summaries WHERE board_id IN (?1,?2)",
+            params![source, target],
+        )?;
+        let timestamp = now();
+        tx.execute(
+            "UPDATE boards SET archived_at=?2, updated_at=?2 WHERE id=?1",
+            params![source, timestamp],
+        )?;
+        touch_board(&tx, target, timestamp)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn board(&self, id: &str) -> Result<Board> {
         self.db.query_row(
             "SELECT id,title,description,color,created_at,updated_at,archived_at FROM boards WHERE id=?1",
@@ -359,5 +410,50 @@ pub(crate) mod tests {
         assert!(store.pin_excerpt(&board, &span).is_err());
         store.unpin_excerpt(&board, &pin).unwrap();
         assert!(store.board_pins(&board).unwrap().is_empty());
+    }
+
+    #[test]
+    fn merge_unions_memberships_preserves_pin_ids_and_delete_keeps_chats() {
+        use crate::conversations::tests::turn;
+        use crate::types::Provider;
+        let mut store = Store::memory().unwrap();
+        let source = store.create_board("Source", "", "blue").unwrap();
+        let target = store.create_board("Target", "", "blue").unwrap();
+        let first = store
+            .create_conversation(Provider::Chatgpt, "Fixture", &[turn("one")])
+            .unwrap();
+        let second = store
+            .create_conversation(Provider::Claude, "Fixture", &[turn("two")])
+            .unwrap();
+        store.set_board_membership(&source, &first, true).unwrap();
+        store.set_board_membership(&target, &second, true).unwrap();
+        store.set_board_membership(&target, &first, true).unwrap();
+        let message_id = store.conversation(&first).unwrap().messages.remove(0).id;
+        let pin = store
+            .pin_excerpt(
+                &source,
+                &EvidenceSpan {
+                    message_id,
+                    revision: 1,
+                    start_offset: 0,
+                    end_offset: 3,
+                },
+            )
+            .unwrap();
+        assert!(store.merge_boards(&source, &target, false).is_err());
+        store.merge_boards(&source, &target, true).unwrap();
+        assert_eq!(store.board_conversations(&target).unwrap().len(), 2);
+        assert_eq!(store.board_pins(&target).unwrap()[0].id, pin);
+        assert!(store.board(&source).unwrap().archived_at.is_some());
+        store.delete_board(&target).unwrap();
+        assert!(store.board(&target).is_err());
+        assert_eq!(
+            store.conversation(&first).unwrap().messages[0].content,
+            "one"
+        );
+        assert_eq!(
+            store.conversation(&second).unwrap().messages[0].content,
+            "two"
+        );
     }
 }
