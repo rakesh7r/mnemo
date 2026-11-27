@@ -11,7 +11,8 @@ struct MnemoApp: App {
             WorkspaceView(workspace: workspace)
                 .frame(minWidth: 760, minHeight: 480)
                 .task {
-                    if !ProcessInfo.processInfo.arguments.contains("--smoke-launch") {
+                    if !ProcessInfo.processInfo.arguments.contains("--smoke-launch")
+                        && !ProcessInfo.processInfo.arguments.contains("--benchmark-idle") {
                         workspace.launcher.start { showWorkspace(.search) }
                     }
                     await workspace.start()

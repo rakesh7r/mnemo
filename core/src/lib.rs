@@ -16,3 +16,6 @@ pub mod types;
 pub mod vectors;
 
 uniffi::setup_scaffolding!();
+
+#[cfg(test)]
+mod benchmarks;

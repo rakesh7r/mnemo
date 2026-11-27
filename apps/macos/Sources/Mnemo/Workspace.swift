@@ -38,6 +38,16 @@ final class Workspace: ObservableObject {
                 browserServer = try? await Self.background { try opened.startBrowserBridge(directory: directory) }
                 browserAvailable = browserServer != nil
             }
+            if ProcessInfo.processInfo.arguments.contains("--benchmark-idle") {
+                guard browserAvailable, consent.paused else { exit(1) }
+                print("Idle benchmark started with capture paused.")
+                fflush(stdout)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 60) {
+                    print("Idle benchmark completed after 60 seconds.")
+                    fflush(stdout)
+                    NSApplication.shared.terminate(nil)
+                }
+            }
             await runLaunchSmokeIfRequested(opened)
         } catch {
             self.error = "Mnemo couldn’t open its local database."
@@ -88,7 +98,8 @@ final class Workspace: ObservableObject {
     }
 
     private static func storePath() throws -> String {
-        if ProcessInfo.processInfo.arguments.contains("--smoke-launch") {
+        if ProcessInfo.processInfo.arguments.contains("--smoke-launch")
+            || ProcessInfo.processInfo.arguments.contains("--benchmark-idle") {
             guard let path = ProcessInfo.processInfo.environment["MNEMO_SMOKE_DB"] else {
                 throw CocoaError(.fileNoSuchFile)
             }

@@ -34,3 +34,7 @@ required-features = ["swift-bindings"]
 [[bin]]
 name = "mnemo-native-host"
 path = "../native-host/main.rs"
+
+[profile.release]
+# Rust's built-in stripping can produce unaligned Mach-O string tables on macOS 27.
+strip = "none"
