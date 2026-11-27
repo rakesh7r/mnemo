@@ -1,5 +1,6 @@
 pub mod capture;
 pub mod conversations;
+pub mod index_queue;
 pub mod store;
 pub mod types;
 

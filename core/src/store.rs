@@ -58,15 +58,29 @@ impl Store {
         )?;
         let migration = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let version: i64 = migration.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        match version {
-            0 => {
-                migration.execute_batch(include_str!("migrations/001.sql"))?;
-                migration.execute("INSERT INTO schema_migrations VALUES (1, ?1)", [now()])?;
-                migration.pragma_update(None, "user_version", 1)?;
-            }
-            1 => {}
-            _ => return Err(CoreError::Storage),
+        const MIGRATIONS: &[&str] = &[
+            include_str!("migrations/001.sql"),
+            include_str!("migrations/002.sql"),
+        ];
+        let current: usize = version.try_into().map_err(|_| CoreError::Storage)?;
+        for (index, sql) in MIGRATIONS
+            .get(current..)
+            .ok_or(CoreError::Storage)?
+            .iter()
+            .enumerate()
+        {
+            let next = current + index + 1;
+            migration.execute_batch(sql)?;
+            migration.execute(
+                "INSERT INTO schema_migrations VALUES (?1, ?2)",
+                rusqlite::params![next, now()],
+            )?;
+            migration.pragma_update(None, "user_version", next)?;
         }
+        migration.execute(
+            "UPDATE index_jobs SET state = 'pending', next_attempt_at = 0 WHERE state = 'running'",
+            [],
+        )?;
         migration.commit()?;
         Ok(Self { db })
     }
@@ -103,10 +117,10 @@ pub(crate) mod tests {
         assert_eq!(
             store
                 .db
-                .query_row("SELECT version FROM schema_migrations", [], |r| r
+                .query_row("SELECT max(version) FROM schema_migrations", [], |r| r
                     .get::<_, i64>(0))
                 .unwrap(),
-            1
+            2
         );
         assert!(store
             .db

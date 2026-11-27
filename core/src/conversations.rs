@@ -1,3 +1,4 @@
+use crate::index_queue::queue_if_final;
 use crate::store::Store;
 use crate::types::{hash, normalize, now, CaptureMessage, CoreError, Provider, Result, Source};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -92,6 +93,7 @@ pub(crate) fn insert_message(
             captured_at
         ],
     )?;
+    queue_if_final(db, &id)?;
     Ok(id)
 }
 
@@ -120,6 +122,7 @@ pub(crate) fn update_message(
     if changed == 0 {
         return Err(CoreError::NotFound);
     }
+    queue_if_final(db, id)?;
     Ok(())
 }
 
