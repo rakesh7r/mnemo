@@ -3,6 +3,7 @@ pub mod board_search;
 pub mod boards;
 pub mod browser_bridge;
 pub mod capture;
+pub mod centroids;
 mod chatgpt_export;
 pub mod chunking;
 pub mod consent;
