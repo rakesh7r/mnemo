@@ -68,6 +68,13 @@ fn identity(value: &str) -> bool {
 impl Store {
     pub fn ingest_snapshot(&mut self, payload: &[u8]) -> Result<String> {
         let event = decode_capture(payload)?;
+        if !matches!(event.source_kind, Source::Manual | Source::Import) {
+            return Err(CoreError::ConsentRequired);
+        }
+        self.reconcile_snapshot(event)
+    }
+
+    pub(crate) fn reconcile_snapshot(&mut self, event: CaptureSnapshot) -> Result<String> {
         let tx = self.db.transaction()?;
         let timestamp = now();
         let id = conversation_id(&tx, &event, timestamp)?;
@@ -259,22 +266,16 @@ pub(crate) mod tests {
         let mut store = Store::memory().unwrap();
         let mut event = snapshot();
         event.messages.push(turn("Fixture"));
-        let bytes = serde_json::to_vec(&event).unwrap();
-        let id = store.ingest_snapshot(&bytes).unwrap();
+        let id = store.reconcile_snapshot(event.clone()).unwrap();
         for _ in 0..10 {
-            assert_eq!(store.ingest_snapshot(&bytes).unwrap(), id);
+            assert_eq!(store.reconcile_snapshot(event.clone()).unwrap(), id);
         }
         let detail = store.conversation(&id).unwrap();
         assert_eq!(detail.messages.len(), 2);
         assert_ne!(detail.messages[0].id, detail.messages[1].id);
         event.provider = Provider::Claude;
         event.source_url = None;
-        assert_ne!(
-            store
-                .ingest_snapshot(&serde_json::to_vec(&event).unwrap())
-                .unwrap(),
-            id
-        );
+        assert_ne!(store.reconcile_snapshot(event.clone()).unwrap(), id);
     }
 
     #[test]
@@ -288,27 +289,18 @@ pub(crate) mod tests {
         response.source_message_key = Some("response".into());
         response.status = MessageStatus::Streaming;
         event.messages.push(response.clone());
-        let id = store
-            .ingest_snapshot(&serde_json::to_vec(&event).unwrap())
-            .unwrap();
+        let id = store.reconcile_snapshot(event.clone()).unwrap();
         let response_id = store.conversation(&id).unwrap().messages[1].id.clone();
 
         event.completeness = Completeness::Partial;
         for length in 2..=20 {
             response.text = "a".repeat(length);
             event.messages = vec![response.clone()];
-            assert_eq!(
-                store
-                    .ingest_snapshot(&serde_json::to_vec(&event).unwrap())
-                    .unwrap(),
-                id
-            );
+            assert_eq!(store.reconcile_snapshot(event.clone()).unwrap(), id);
         }
         response.status = MessageStatus::Final;
         event.messages = vec![response];
-        store
-            .ingest_snapshot(&serde_json::to_vec(&event).unwrap())
-            .unwrap();
+        store.reconcile_snapshot(event.clone()).unwrap();
         let detail = store.conversation(&id).unwrap();
         assert_eq!(detail.messages.len(), 2);
         assert_eq!(detail.messages[0].content, "Fixture");

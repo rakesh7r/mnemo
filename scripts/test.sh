@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export MACOSX_DEPLOYMENT_TARGET=14.0
 cargo test --locked --manifest-path "$root/core/Cargo.toml"
 "$root/scripts/swift-bindings.sh"
 profile="${MNEMO_BUILD_PROFILE:-debug}"

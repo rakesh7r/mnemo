@@ -1,6 +1,7 @@
 mod api;
 pub mod capture;
 pub mod chunking;
+pub mod consent;
 pub mod conversations;
 pub mod embeddings;
 pub mod index_queue;

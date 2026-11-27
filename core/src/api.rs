@@ -1,7 +1,7 @@
 use crate::embeddings::EmbeddingModel;
 use crate::indexing::IndexWorker;
 use crate::search::SearchFilter;
-use crate::types::{CoreError, Provider, Result};
+use crate::types::{CoreError, Provider, Result, Source};
 use serde::Serialize;
 use std::{path::PathBuf, sync::Arc};
 
@@ -24,6 +24,32 @@ impl MnemoCore {
             .call(move |store, _| store.ingest_snapshot(json.as_bytes()))
     }
 
+    pub fn capture_snapshot(&self, payload: String, generation: u64) -> Result<String> {
+        self.worker
+            .call(move |store, _| store.capture_snapshot(payload.as_bytes(), generation))
+    }
+
+    pub fn capture_consent(&self) -> Result<String> {
+        self.worker.call(|store, _| json(&store.capture_consent()?))
+    }
+
+    pub fn set_capture_paused(&self, paused: bool) -> Result<String> {
+        self.worker
+            .call(move |store, _| json(&store.set_capture_paused(paused)?))
+    }
+
+    pub fn set_capture_source(&self, provider: String, source: Option<String>) -> Result<String> {
+        let provider = parse_provider(&provider)?;
+        let source = match source.as_deref() {
+            None => None,
+            Some("native") => Some(Source::Native),
+            Some("browser") => Some(Source::Browser),
+            _ => return Err(CoreError::InvalidInput),
+        };
+        self.worker
+            .call(move |store, _| json(&store.set_capture_source(provider, source)?))
+    }
+
     pub fn search(
         &self,
         text: String,
@@ -32,16 +58,7 @@ impl MnemoCore {
         before: Option<i64>,
         offset: u32,
     ) -> Result<String> {
-        let provider = provider
-            .as_deref()
-            .map(|value| match value {
-                "chatgpt" => Ok(Provider::Chatgpt),
-                "claude" => Ok(Provider::Claude),
-                "gemini" => Ok(Provider::Gemini),
-                "unknown" => Ok(Provider::Unknown),
-                _ => Err(CoreError::InvalidInput),
-            })
-            .transpose()?;
+        let provider = provider.as_deref().map(parse_provider).transpose()?;
         self.worker.call(move |store, model| {
             let vector = model
                 .as_ref()
@@ -93,4 +110,14 @@ struct SearchResponse {
 
 fn json(value: &impl Serialize) -> Result<String> {
     serde_json::to_string(value).map_err(|_| CoreError::Storage)
+}
+
+fn parse_provider(value: &str) -> Result<Provider> {
+    match value {
+        "chatgpt" => Ok(Provider::Chatgpt),
+        "claude" => Ok(Provider::Claude),
+        "gemini" => Ok(Provider::Gemini),
+        "unknown" => Ok(Provider::Unknown),
+        _ => Err(CoreError::InvalidInput),
+    }
 }
