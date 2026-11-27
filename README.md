@@ -41,7 +41,13 @@ Providers are `chatgpt`, `claude`, `gemini` and `unknown`. Roles are `user`, `as
 
 Create a project board and add local conversations from board search or the conversation viewer. Use **Pin Excerpt** on a source message to save an exact passage. Every board has Overview, Conversations, Knowledge, Tasks and Timeline tabs. An original conversation can belong to multiple boards. Confirm a merge to move pins and combine memberships and cards, or archive a board to hide it from active work.
 
-Knowledge cards support ideas, plans, decisions, tasks, questions and notes. Rediscover surfaces saved ideas and plans after 14 days of inactivity and confirmed open tasks. When local vectors are available, it can also suggest similar conversations. Snooze, dismiss and restore suggestions from Rediscover. Generative intelligence is disabled at this checkpoint. Manual cards, board search, timelines and rediscovery remain available.
+Knowledge cards support ideas, plans, decisions, tasks, questions and notes. Rediscover surfaces saved ideas and plans after 14 days of inactivity and confirmed open tasks. When local vectors are available, it can also suggest similar conversations. Snooze, dismiss and restore suggestions from Rediscover. Generative intelligence defaults to Disabled. Manual cards, board search, timelines and rediscovery remain available.
+
+## CLI transcripts and Ask Board
+
+In **Settings → CLI Transcripts**, choose Codex CLI or Claude Code and open a user-owned JSONL transcript. Review the message count before importing. The optional watcher accepts a selected Codex sessions folder or Claude projects folder, starts only on request, and stops on pause. Include the project folder name only if you want it in the saved title. Conversation settings let you exclude a source from intelligence.
+
+**Ask Board** retrieves board-scoped excerpts locally in Disabled mode. With a user-configured Ollama daemon and installed local model, you can review the exact selected and redacted data before approving an answer, summary or card suggestions. The work queue stores approvals, source revisions, usage attempts and validated results. The daily cap defaults to 10 attempts, including failed attempts. No remote or paid fallback is configured.
 
 ## Optional local models and browser capture
 
@@ -63,4 +69,4 @@ scripts/benchmark.sh workspace
 scripts/benchmark.sh idle
 ```
 
-Mnemo keeps its store in `~/Library/Application Support/com.localmemory.mnemo/`. The Settings panel shows aggregate counts and includes local deletion and compaction. See the [privacy notes](docs/privacy.md), [capture matrix](docs/provider-validation.md), [troubleshooting](docs/troubleshooting.md), [benchmarks](docs/benchmarks.md), and [task status](IMPLEMENTATION_STATUS.md).
+Mnemo keeps its store in `~/Library/Application Support/com.localmemory.mnemo/`. The Settings panel shows aggregate counts and includes local deletion and compaction. See the [privacy notes](docs/privacy.md), [capture matrix](docs/provider-validation.md), [troubleshooting](docs/troubleshooting.md), [benchmarks](docs/benchmarks.md), [provider compliance](docs/provider-compliance.md), [final verification](docs/verification.md), and [task status](IMPLEMENTATION_STATUS.md).

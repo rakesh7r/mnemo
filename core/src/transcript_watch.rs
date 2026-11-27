@@ -1,6 +1,7 @@
 use crate::store::Store;
 use crate::transcripts::{CliKind, Transcript, MAX_TRANSCRIPT};
 use crate::types::{CoreError, Result};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
     collections::HashMap,
     fs::{self, File, OpenOptions},
@@ -59,6 +60,17 @@ impl TranscriptWatch {
     }
 
     pub fn scan(&mut self, store: &mut Store) -> Result<usize> {
+        self.scan_cancellable(store, &AtomicBool::new(false))
+    }
+
+    pub(crate) fn scan_cancellable(
+        &mut self,
+        store: &mut Store,
+        stop: &AtomicBool,
+    ) -> Result<usize> {
+        if stop.load(Ordering::Acquire) {
+            return Err(CoreError::Cancelled);
+        }
         let consent = store.capture_consent()?;
         if consent.paused || consent.generation != self.generation {
             return Err(CoreError::ConsentRequired);
@@ -67,6 +79,9 @@ impl TranscriptWatch {
         let mut directories = vec![(self.root.clone(), 0)];
         let mut visited = 0;
         while let Some((directory, depth)) = directories.pop() {
+            if stop.load(Ordering::Acquire) {
+                return Err(CoreError::Cancelled);
+            }
             if !owned_regular(&directory, false) {
                 continue;
             }
@@ -98,8 +113,11 @@ impl TranscriptWatch {
             .retain(|path, _| paths.binary_search(path).is_ok());
         let mut count = 0;
         for path in paths {
+            if stop.load(Ordering::Acquire) {
+                return Err(CoreError::Cancelled);
+            }
             if fs::canonicalize(&path).is_ok_and(|canonical| canonical.starts_with(&self.root))
-                && self.update_file(store, &path).unwrap_or(false)
+                && self.update_file(store, &path, stop).unwrap_or(false)
             {
                 count += 1;
             }
@@ -107,7 +125,7 @@ impl TranscriptWatch {
         Ok(count)
     }
 
-    fn update_file(&mut self, store: &mut Store, path: &Path) -> Result<bool> {
+    fn update_file(&mut self, store: &mut Store, path: &Path, stop: &AtomicBool) -> Result<bool> {
         let mut file = open_transcript(path)?;
         let info = file.metadata().map_err(|_| CoreError::InvalidInput)?;
         let current = info.len();
@@ -160,6 +178,9 @@ impl TranscriptWatch {
         }
         let changed = consumed > 0 && next.preview().is_ok();
         if changed {
+            if stop.load(Ordering::Acquire) {
+                return Err(CoreError::Cancelled);
+            }
             next.commit(store)?;
         }
         cursor.transcript = next;
@@ -254,6 +275,11 @@ mod tests {
         let consent = store.set_capture_paused(false).unwrap();
         let mut watch =
             TranscriptWatch::new(&root, CliKind::Codex, false, consent.generation).unwrap();
+        assert!(matches!(
+            watch.scan_cancellable(&mut store, &AtomicBool::new(true)),
+            Err(CoreError::Cancelled)
+        ));
+        assert!(store.search_keywords("", 0, 20).unwrap().is_empty());
         assert_eq!(watch.scan(&mut store).unwrap(), 1);
         let id = store.search_keywords("", 0, 20).unwrap()[0]
             .conversation_id

@@ -83,8 +83,9 @@ impl MnemoCore {
             .name("mnemo-cli-watch".into())
             .spawn(move || {
                 while !cancelled.load(Ordering::Acquire) {
+                    let stop = Arc::clone(&cancelled);
                     let result = self.worker.call(move |store, _| {
-                        let result = watch.scan(store);
+                        let result = watch.scan_cancellable(store, &stop);
                         Ok((watch, result))
                     });
                     match result {
@@ -203,9 +204,8 @@ impl CliWatcher {
 impl Drop for CliWatcher {
     fn drop(&mut self) {
         self.stop();
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
+        // The worker owns its inputs and observes the stop flag before committing.
+        self.thread.take();
     }
 }
 

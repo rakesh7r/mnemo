@@ -11,6 +11,8 @@ Local inventory checked on November 27, 2026. Version numbers come from installe
 | ChatGPT export | Synthetic `conversations.json` | Active mapping branch, roles, original timestamps and skipped nontext parts | Synthetic contract verified |
 | Normalized JSON | Schema 1 | Validation, idempotent import, role and timestamp preservation | Automated |
 | Manual paste | User or assistant text with provider selection | Storage, keyword indexing and viewer payload | Automated |
+| Codex CLI transcript | Installed 0.171.0 | Fixture parser, scoped watch, source filtering and replay | Actual installed-version transcript unverified |
+| Claude Code transcript | Installed 2.1.330 | Fixture parser, source filtering and project-label opt-in | Actual installed-version transcript unverified |
 
 For live validation, use an account and conversation dedicated to synthetic data. Record the provider release, OS and capture source. Check that the selected regular conversation produces explicit user and assistant turns. Test a streaming reply, a later user edit or regenerated answer, a long conversation with virtualization, the provider's private mode, and navigation to a different conversation. Confirm each saved transcript is marked partial when the adapter observed only part of the history. Revoke consent or pause during a reply and verify that clock, route, or generation checks exclude in-flight snapshots. Report each outcome with synthetic counts and identifiers. Keep actual conversation text out of diagnostic output.
 

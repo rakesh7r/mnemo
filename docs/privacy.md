@@ -9,3 +9,11 @@ SQLite stores plaintext. Enable FileVault if you want full-volume protection for
 Deleting a conversation removes its local messages, chunks, keyword rows, vectors and jobs. Delete All pauses capture, revokes source choices and replaces the SQLite store. Model files stay on disk. Compact Storage rewrites the live database and checkpoints its write-ahead log. SSD wear-leveling, snapshots and backups can retain earlier copies. Delete the original export separately if you wish to remove it.
 
 To uninstall, quit Mnemo, turn off its login item if enabled, remove the app and disable its browser extension. Remove the Mnemo native messaging manifest from Chrome and the Mnemo support folder only if you want to delete registrations, models and local data.
+
+## Intelligence and transcript scope
+
+CLI ingestion reads selected user-owned JSONL files or a scoped directory. It excludes tool output, hidden context, and identified Mnemo-generated sessions. A watcher does not start until explicitly selected. The project folder label is opt-in.
+
+Intelligence defaults to Disabled. The optional Ollama path sends only individually approved payloads to loopback. Mnemo requires confirmation that Ollama cloud features are disabled and checks installed model metadata. Keep cloud functionality disabled in the separately managed daemon. High-confidence secrets are excluded or redacted. Review the exact payload because pattern matching has incomplete coverage.
+
+The queue keeps fingerprints, source references, approval metadata and validated results. Changing provider settings, pausing, deleting or excluding a source prevents stale writes. A provider can retain bytes it already received. The build does not route requests to remote generation providers or charge API credits.

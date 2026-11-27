@@ -47,6 +47,12 @@ struct CLISettingsView: View {
                         Button("Watch Folder…") { pick(watch: true) }.disabled(workspace.consent.paused)
                     }
                 }
+                if let watch = workspace.cliWatcher {
+                    TimelineView(.periodic(from: .now, by: 2)) { _ in
+                        LabeledContent(watch.isRunning() ? "Transcript watch" : "Watch stopped",
+                                       value: "\(watch.importedFiles()) file updates")
+                    }
+                }
                 if let preview = state.preview {
                     Text("\(preview.summary.title) · \(preview.summary.messages) messages")
                     if preview.summary.partial { Text("Incomplete lines are excluded.").font(.caption) }
