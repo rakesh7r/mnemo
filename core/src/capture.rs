@@ -1,4 +1,4 @@
-use crate::conversations::insert_conversation;
+use crate::conversations::{insert_conversation, insert_message, update_message};
 use crate::store::Store;
 use crate::types::{now, CaptureSnapshot, Completeness, CoreError, Provider, Result, Source};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -73,7 +73,7 @@ impl Store {
         let id = conversation_id(&tx, &event, timestamp)?;
         let detail = {
             let mut query = tx.prepare(
-                "SELECT id, source_message_key, ordinal, role, content FROM messages
+                "SELECT id, source_message_key, ordinal, role, content, status FROM messages
                  WHERE conversation_id = ?1 ORDER BY ordinal, id",
             )?;
             let rows = query
@@ -84,6 +84,7 @@ impl Store {
                         ordinal: row.get(2)?,
                         role: row.get(3)?,
                         content: row.get(4)?,
+                        status: row.get(5)?,
                     })
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -92,31 +93,62 @@ impl Store {
         let mut next_ordinal = detail
             .last()
             .map_or(0, |turn| turn.ordinal.saturating_add(1));
+        let mut changed = detail.is_empty();
+        let mut ambiguous = false;
         for (index, message) in event.messages.iter().enumerate() {
             let ordinal = message.ordinal.unwrap_or(index as u32);
-            let existing = detail
+            let mut candidates = detail
                 .iter()
-                .find(|turn| match &message.source_message_key {
+                .filter(|turn| match &message.source_message_key {
                     Some(key) => turn.key.as_ref() == Some(key),
                     None => {
-                        event.completeness == Completeness::Full
+                        let has_position =
+                            event.completeness == Completeness::Full || message.ordinal.is_some();
+                        has_position
                             && turn.key.is_none()
                             && turn.ordinal == ordinal
                             && turn.role == message.role.key()
-                            && turn.content == message.text
+                            && (turn.content == message.text
+                                || (turn.status == "streaming"
+                                    && message.text.starts_with(&turn.content)))
                     }
                 });
-            if let Some(turn) = existing {
-                debug_assert!(!turn.id.is_empty());
+            let first = candidates.next();
+            if let Some(turn) = first.filter(|_| candidates.next().is_none()) {
+                if turn.content != message.text
+                    || turn.role != message.role.key()
+                    || turn.status != message.status.key()
+                {
+                    update_message(&tx, &turn.id, message, timestamp)?;
+                    changed = true;
+                }
                 continue;
             }
-            let ordinal = if detail.is_empty() {
+            ambiguous |= first.is_some()
+                || (!detail.is_empty()
+                    && message.source_message_key.is_none()
+                    && (event.completeness != Completeness::Full
+                        || detail.iter().any(|turn| turn.ordinal == ordinal)));
+            let position = if detail.is_empty() {
                 ordinal
             } else {
                 next_ordinal
             };
-            crate::conversations::insert_message(&tx, &id, ordinal, message, timestamp)?;
+            insert_message(&tx, &id, position, message, timestamp)?;
             next_ordinal = next_ordinal.saturating_add(1);
+            changed = true;
+        }
+        if changed {
+            let state = if ambiguous {
+                "partial"
+            } else {
+                event.completeness.key()
+            };
+            tx.execute(
+                "UPDATE conversations SET title = COALESCE(?2, title), source_url = COALESCE(?3, source_url),
+                 updated_at = ?4, capture_state = ?5 WHERE id = ?1",
+                params![id, event.title, event.source_url, timestamp, state],
+            )?;
         }
         tx.commit()?;
         Ok(id)
@@ -129,6 +161,7 @@ struct StoredTurn {
     ordinal: u32,
     role: String,
     content: String,
+    status: String,
 }
 
 fn conversation_id(db: &Connection, event: &CaptureSnapshot, timestamp: i64) -> Result<String> {
@@ -242,5 +275,47 @@ pub(crate) mod tests {
                 .unwrap(),
             id
         );
+    }
+
+    #[test]
+    fn streaming_updates_in_place_and_partial_snapshots_keep_old_turns() {
+        use crate::types::{MessageStatus, Role};
+
+        let mut store = Store::memory().unwrap();
+        let mut event = snapshot();
+        let mut response = turn("a");
+        response.role = Role::Assistant;
+        response.source_message_key = Some("response".into());
+        response.status = MessageStatus::Streaming;
+        event.messages.push(response.clone());
+        let id = store
+            .ingest_snapshot(&serde_json::to_vec(&event).unwrap())
+            .unwrap();
+        let response_id = store.conversation(&id).unwrap().messages[1].id.clone();
+
+        event.completeness = Completeness::Partial;
+        for length in 2..=20 {
+            response.text = "a".repeat(length);
+            event.messages = vec![response.clone()];
+            assert_eq!(
+                store
+                    .ingest_snapshot(&serde_json::to_vec(&event).unwrap())
+                    .unwrap(),
+                id
+            );
+        }
+        response.status = MessageStatus::Final;
+        event.messages = vec![response];
+        store
+            .ingest_snapshot(&serde_json::to_vec(&event).unwrap())
+            .unwrap();
+        let detail = store.conversation(&id).unwrap();
+        assert_eq!(detail.messages.len(), 2);
+        assert_eq!(detail.messages[0].content, "Fixture");
+        let answer = &detail.messages[1];
+        assert_eq!(answer.id, response_id);
+        assert_eq!(answer.content.len(), 20);
+        assert_eq!(answer.revision, 20);
+        assert_eq!(answer.status, "final");
     }
 }
