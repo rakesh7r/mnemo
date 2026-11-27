@@ -1,4 +1,5 @@
 mod api;
+pub mod boards;
 pub mod browser_bridge;
 pub mod capture;
 mod chatgpt_export;
