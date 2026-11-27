@@ -67,6 +67,7 @@ export function watchConversation(options: {
   extract: (document: Document) => Turn[];
   deliver: (snapshot: Snapshot) => void;
   now?: () => number;
+  authorized?: () => Promise<boolean>;
 }): () => void {
   const { window, provider, approvedURL, session, extract, deliver } = options;
   const document = window.document;
@@ -78,6 +79,8 @@ export function watchConversation(options: {
   let timer = 0;
   let stabilization = 0;
   let previous = "";
+  let reading = false;
+  let pending = false;
   const answers = new Map<string, { text: string; since: number }>();
 
   const stop = () => {
@@ -86,42 +89,62 @@ export function watchConversation(options: {
     window.clearTimeout(timer);
     window.clearTimeout(stabilization);
     window.clearInterval(poll);
+    window.clearInterval(consentPoll);
     window.removeEventListener("pagehide", stop);
     document.removeEventListener("visibilitychange", schedule);
   };
 
-  const read = () => {
+  const read = async () => {
     if (stopped) return;
     if (selectedRoute(provider, window.location.href)?.url !== route.url) {
       stop();
       return;
     }
     if (document.visibilityState !== "visible") return;
-    const timestamp = now();
-    const turns = extract(document).slice(0, 1_000);
-    const messages = turns.map((turn, position): Snapshot["messages"][number] => {
-      if (turn.role === "user") return { ...turn, status: "final" };
-      const key = turn.source_message_key ?? `position:${position}`;
-      const known = answers.get(key);
-      const since = known?.text === turn.text ? known.since : timestamp;
-      answers.set(key, { text: turn.text, since });
-      return { ...turn, status: timestamp - since >= 2_000 ? "final" : "streaming" };
-    });
-    const current = new Set(turns.map((turn, position) => turn.source_message_key ?? `position:${position}`));
-    for (const key of answers.keys()) {
-      if (!current.has(key)) answers.delete(key);
+    if (reading) {
+      pending = true;
+      return;
     }
-    if (!messages.length) return;
-    const next = JSON.stringify(messages);
-    if (next === previous) return;
-    previous = next;
-    const snapshot: Snapshot = {
-      schema_version: 1, provider, source_kind: "browser", source_key: route.id,
-      session_key: session, source_url: route.url, observed_at: timestamp, completeness: "partial", messages,
-    };
-    if (new TextEncoder().encode(JSON.stringify(snapshot)).length <= 8 * 1024 * 1024) deliver(snapshot);
-    window.clearTimeout(stabilization);
-    if (messages.some((message) => message.status === "streaming")) stabilization = window.setTimeout(read, 2_000);
+    reading = true;
+    try {
+      if (options.authorized && !await options.authorized()) {
+        stop();
+        return;
+      }
+      if (stopped || selectedRoute(provider, window.location.href)?.url !== route.url ||
+          document.visibilityState !== "visible") return;
+      const timestamp = now();
+      const turns = extract(document).slice(0, 1_000);
+      const messages = turns.map((turn, position): Snapshot["messages"][number] => {
+        if (turn.role === "user") return { ...turn, status: "final" };
+        const key = turn.source_message_key ?? `position:${position}`;
+        const known = answers.get(key);
+        const since = known?.text === turn.text ? known.since : timestamp;
+        answers.set(key, { text: turn.text, since });
+        return { ...turn, status: timestamp - since >= 2_000 ? "final" : "streaming" };
+      });
+      const current = new Set(turns.map((turn, position) => turn.source_message_key ?? `position:${position}`));
+      for (const key of answers.keys()) {
+        if (!current.has(key)) answers.delete(key);
+      }
+      if (!messages.length) return;
+      const next = JSON.stringify(messages);
+      if (next === previous) return;
+      previous = next;
+      const snapshot: Snapshot = {
+        schema_version: 1, provider, source_kind: "browser", source_key: route.id,
+        session_key: session, source_url: route.url, observed_at: timestamp, completeness: "partial", messages,
+      };
+      if (new TextEncoder().encode(JSON.stringify(snapshot)).length <= 8 * 1024 * 1024) deliver(snapshot);
+      window.clearTimeout(stabilization);
+      if (messages.some((message) => message.status === "streaming")) stabilization = window.setTimeout(read, 2_000);
+    } finally {
+      reading = false;
+      if (pending && !stopped) {
+        pending = false;
+        schedule();
+      }
+    }
   };
 
   const schedule = () => {
@@ -133,6 +156,11 @@ export function watchConversation(options: {
   const poll = window.setInterval(() => {
     if (selectedRoute(provider, window.location.href)?.url !== route.url) stop();
   }, 250);
+  const consentPoll = options.authorized ? window.setInterval(() => {
+    if (document.visibilityState === "visible" && !reading) {
+      void options.authorized?.().then((allowed) => { if (!allowed) stop(); }, stop);
+    }
+  }, 2_000) : 0;
   window.addEventListener("pagehide", stop, { once: true });
   document.addEventListener("visibilitychange", schedule);
   schedule();

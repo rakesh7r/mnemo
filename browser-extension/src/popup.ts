@@ -45,3 +45,42 @@ if (list && status && !chrome.extension.inIncognitoContext) {
     });
   }
 }
+
+const capture = document.querySelector<HTMLButtonElement>("#capture");
+const stop = document.querySelector<HTMLButtonElement>("#stop");
+if (capture && stop && status) {
+  let activeTab: number | undefined;
+  capture.disabled = stop.disabled = true;
+  void chrome.tabs.query({ active: true, currentWindow: true }).then(async ([tab]) => {
+    if (!tab?.id || tab.incognito || chrome.extension.inIncognitoContext) return;
+    activeTab = tab.id;
+    const current = await chrome.runtime.sendMessage({ operation: "state", tabId: activeTab });
+    capture.disabled = current?.ok === true;
+    stop.disabled = !capture.disabled;
+  }).catch(() => { status.textContent = "Capture controls are unavailable."; });
+
+  capture.addEventListener("click", () => {
+    capture.disabled = true;
+    void chrome.runtime.sendMessage({ operation: "begin", tabId: activeTab }).then((result) => {
+      if (result?.ok) {
+        status.textContent = "Capture started for this conversation.";
+        stop.disabled = false;
+      } else {
+        status.textContent = result?.code === "site_permission_needed"
+          ? "Allow access for this provider and open a saved conversation."
+          : "Capture unavailable. Open Mnemo and enable browser capture for this provider.";
+        capture.disabled = false;
+      }
+    }).catch(() => {
+      status.textContent = "Capture is unavailable.";
+      capture.disabled = false;
+    });
+  });
+  stop.addEventListener("click", () => {
+    stop.disabled = true;
+    void chrome.runtime.sendMessage({ operation: "stop", tabId: activeTab }).then(() => {
+      status.textContent = "Conversation capture stopped.";
+      capture.disabled = false;
+    }).catch(() => { status.textContent = "Capture controls are unavailable."; });
+  });
+}

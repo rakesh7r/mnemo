@@ -75,8 +75,19 @@ struct WorkspaceView: View {
             }
             Divider()
             ForEach(NativeProvider.allCases, id: \.self) { provider in
-                LabeledContent(provider.label, value: provider == .gemini ? "Native unavailable" : "Native layout unverified")
+                Toggle("Allow browser capture for \(provider.label)", isOn: Binding(
+                    get: { workspace.consent.sources[provider.rawValue] == "browser" },
+                    set: { enabled in
+                        Task { await workspace.selectSource(enabled ? "browser" : nil, provider: provider) }
+                    }
+                ))
+                .disabled(!workspace.browserAvailable || workspace.captureBusy)
             }
+            Text(workspace.browserAvailable
+                 ? "Select a non-private conversation in the extension to start capture. Native capture awaits live verification."
+                 : "The local browser bridge is unavailable. Imports and local search are available.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
             LabeledContent("Global capture", value: workspace.consent.paused ? "Paused" : "Enabled")
             if !workspace.consent.sources.isEmpty {
                 Button(workspace.consent.paused ? "Resume Capture" : "Pause Capture") {

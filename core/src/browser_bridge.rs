@@ -247,6 +247,11 @@ mod tests {
         });
         let payload = serde_json::to_vec(&request).unwrap();
         assert_eq!(send(&payload)["code"], "saved");
+        assert_eq!(send(&payload)["code"], "saved");
+        let diagnostics: serde_json::Value =
+            serde_json::from_str(&core.diagnostics().unwrap()).unwrap();
+        assert_eq!(diagnostics["conversations"], 1);
+        assert_eq!(diagnostics["messages"], 1);
         assert!(core
             .search("".into(), None, None, None, 0)
             .unwrap()
@@ -262,6 +267,20 @@ mod tests {
             serde_json::from_slice::<serde_json::Value>(&response).unwrap()["code"],
             "invalid_frame"
         );
+        core.set_capture_paused(true).unwrap();
+        assert_eq!(send(&payload)["code"], "capture_unavailable");
+        assert_eq!(
+            send(br#"{"operation":"policy","provider":"chatgpt"}"#)["ok"],
+            false
+        );
+        core.set_capture_source("chatgpt".into(), Some("native".into()))
+            .unwrap();
+        core.set_capture_paused(false).unwrap();
+        assert_eq!(
+            send(br#"{"operation":"policy","provider":"chatgpt"}"#)["ok"],
+            false
+        );
+        assert_eq!(send(&payload)["code"], "capture_unavailable");
         drop(bridge);
         assert!(!path.exists());
     }
