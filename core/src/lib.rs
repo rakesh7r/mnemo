@@ -18,6 +18,7 @@ pub mod intelligence;
 pub mod knowledge;
 mod maintenance;
 pub mod overview;
+pub mod rediscover;
 pub mod search;
 pub mod store;
 pub mod structured;
