@@ -20,6 +20,7 @@ pub mod indexing;
 pub mod intelligence;
 pub mod knowledge;
 mod maintenance;
+pub mod ollama;
 pub mod overview;
 pub mod rediscover;
 pub mod search;
