@@ -57,6 +57,7 @@ impl Store {
             include_str!("migrations/003.sql"),
             include_str!("migrations/004.sql"),
             include_str!("migrations/005.sql"),
+            include_str!("migrations/006.sql"),
         ];
         let current: usize = version.try_into().map_err(|_| CoreError::Storage)?;
         for (index, sql) in MIGRATIONS
@@ -138,7 +139,7 @@ pub(crate) mod tests {
                 .query_row("SELECT max(version) FROM schema_migrations", [], |r| r
                     .get::<_, i64>(0))
                 .unwrap(),
-            5
+            6
         );
         assert!(store
             .db
@@ -148,5 +149,53 @@ pub(crate) mod tests {
             )
             .is_err());
         assert_eq!(fs::metadata(directory.db()).unwrap().mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn workspace_migration_upgrades_version_one_without_losing_messages() {
+        let directory = TestDirectory::new();
+        let path = directory.db();
+        ensure_private_parent(&path).unwrap();
+        let db = rusqlite::Connection::open(&path).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        db.execute_batch(include_str!("migrations/001.sql"))
+            .unwrap();
+        db.execute_batch(
+            "PRAGMA user_version=1;
+             INSERT INTO schema_migrations VALUES (1,0);
+             INSERT INTO conversations VALUES ('fixture','claude','manual',NULL,'Old chat',NULL,NULL,0,0,'full');
+             INSERT INTO messages VALUES ('turn','fixture',NULL,0,'assistant','Stored text','hash',1,'final',NULL,0,0);"
+        ).unwrap();
+        drop(db);
+
+        let mut store = Store::open(&path).unwrap();
+        assert_eq!(
+            store.conversation("fixture").unwrap().messages[0].content,
+            "Stored text"
+        );
+        assert!(store.claim_index_job(0).unwrap().is_some());
+        assert_eq!(
+            store
+                .db
+                .query_row("SELECT count(*) FROM boards", [], |row| row
+                    .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            store
+                .db
+                .query_row("SELECT count(*) FROM knowledge_fts", [], |row| row
+                    .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        assert!(store
+            .db
+            .execute(
+                "INSERT INTO board_conversations VALUES ('absent','fixture',0,'manual')",
+                []
+            )
+            .is_err());
     }
 }
