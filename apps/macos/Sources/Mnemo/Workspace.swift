@@ -199,6 +199,20 @@ final class Workspace: ObservableObject {
                   !details.timeline.isEmpty, archived.boards.first?.id == board else {
                 throw CocoaError(.fileReadUnknown)
             }
+            let task = try await workspaceAction(core, ["action": "add_item", "board": target,
+                                                         "kind": "task", "title": "Fixture task", "body": "Initial"])
+            guard let task else { throw CocoaError(.fileReadUnknown) }
+            _ = try await workspaceAction(core, ["action": "edit_item", "board": target, "item": task,
+                                                 "title": "Fixture task", "body": "Edited"])
+            _ = try await workspaceAction(core, ["action": "add_evidence", "board": target, "item": task, "span": span.payload])
+            _ = try await workspaceAction(core, ["action": "task", "board": target, "item": task, "state": "done"])
+            let changed = try await Self.background { try Self.decode(BoardDetails.self, core.boardDetail(id: target)) }
+            let evidence = try await Self.background {
+                try Self.decode([CardEvidence].self, core.knowledgeEvidence(board: target, item: task))
+            }
+            guard changed.tasks.first?.task_state == "done", changed.tasks.first?.body == "Edited",
+                  evidence.first?.quote == "🧪", evidence.first?.conversation_id == chat
+            else { throw CocoaError(.fileReadUnknown) }
             let suite = "com.localmemory.mnemo.smoke.\(UUID().uuidString)"
             guard let preferences = UserDefaults(suiteName: suite) else { throw CocoaError(.fileReadUnknown) }
             defer { preferences.removePersistentDomain(forName: suite) }

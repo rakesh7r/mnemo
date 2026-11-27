@@ -191,16 +191,8 @@ struct BoardDetailView: View {
                 }
             }
         case .knowledge, .tasks:
-            let items = state.tab == .tasks ? detail.tasks : detail.items
-            List {
-                if items.isEmpty { Text("No \(state.tab == .tasks ? "tasks" : "cards") yet.").foregroundStyle(.secondary) }
-                ForEach(items) { item in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(item.title).font(.headline)
-                        Text(item.body)
-                    }
-                }
-            }
+            BoardCardsView(core: core, detail: detail, tasksOnly: state.tab == .tasks,
+                           reload: reload, openSource: { state.opened = $0 })
         case .timeline:
             VStack(alignment: .leading) {
                 Picker("Event", selection: $state.timelineFilter) {
