@@ -60,6 +60,7 @@ impl Store {
             include_str!("migrations/006.sql"),
             include_str!("migrations/007.sql"),
             include_str!("migrations/008.sql"),
+            include_str!("migrations/009.sql"),
         ];
         let current: usize = version.try_into().map_err(|_| CoreError::Storage)?;
         for (index, sql) in MIGRATIONS
@@ -80,6 +81,10 @@ impl Store {
             "UPDATE index_jobs
              SET state = CASE state WHEN 'embedding' THEN 'waiting_model' ELSE 'pending' END,
                  next_attempt_at = 0 WHERE state IN ('running', 'embedding')",
+            [],
+        )?;
+        migration.execute(
+            "UPDATE extraction_jobs SET state='pending',next_attempt_at=0 WHERE state='running'",
             [],
         )?;
         migration.commit()?;
@@ -141,7 +146,7 @@ pub(crate) mod tests {
                 .query_row("SELECT max(version) FROM schema_migrations", [], |r| r
                     .get::<_, i64>(0))
                 .unwrap(),
-            8
+            9
         );
         assert!(store
             .db
