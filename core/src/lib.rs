@@ -5,5 +5,6 @@ pub mod index_queue;
 pub mod search;
 pub mod store;
 pub mod types;
+pub mod vectors;
 
 uniffi::setup_scaffolding!();

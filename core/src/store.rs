@@ -11,6 +11,7 @@ pub struct Store {
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
+        crate::vectors::register()?;
         let directory = path
             .parent()
             .filter(|path| !path.as_os_str().is_empty())
@@ -48,6 +49,7 @@ impl Store {
     }
 
     pub fn memory() -> Result<Self> {
+        crate::vectors::register()?;
         Self::configure(Connection::open_in_memory()?)
     }
 
@@ -62,6 +64,7 @@ impl Store {
             include_str!("migrations/001.sql"),
             include_str!("migrations/002.sql"),
             include_str!("migrations/003.sql"),
+            include_str!("migrations/004.sql"),
         ];
         let current: usize = version.try_into().map_err(|_| CoreError::Storage)?;
         for (index, sql) in MIGRATIONS
@@ -121,7 +124,7 @@ pub(crate) mod tests {
                 .query_row("SELECT max(version) FROM schema_migrations", [], |r| r
                     .get::<_, i64>(0))
                 .unwrap(),
-            3
+            4
         );
         assert!(store
             .db
