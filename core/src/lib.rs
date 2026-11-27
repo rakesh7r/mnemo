@@ -25,6 +25,7 @@ pub mod overview;
 pub mod payload;
 pub mod rediscover;
 pub mod search;
+pub mod secrets;
 pub mod store;
 pub mod structured;
 pub mod subprocess;

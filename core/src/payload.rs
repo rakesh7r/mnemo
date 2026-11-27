@@ -60,12 +60,21 @@ pub fn prepare(mut request: GenerationRequest, candidates: Vec<Candidate>) -> Re
     };
     let mut providers = std::collections::BTreeSet::new();
     let mut excluded_sources = 0;
-    let redacted_sources = 0;
-    let redacted_question = false;
+    let mut redacted_sources = 0;
+    let mut redacted_question = false;
+    if let Some(question) = request.question.as_mut() {
+        let (text, redacted) = crate::secrets::redact(question);
+        *question = text;
+        redacted_question = redacted;
+    }
     request.sources.clear();
     for candidate in candidates.into_iter().take(12) {
         if candidate.excluded {
             excluded_sources += 1;
+            continue;
+        }
+        if crate::secrets::redact(&candidate.source.text).1 {
+            redacted_sources += 1;
             continue;
         }
         providers.insert(candidate.provider);
