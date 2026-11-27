@@ -25,6 +25,7 @@ struct AXSmoke {
         verified = false
         precondition(discovery.inspect(provider: .claude, enabled: true, paused: false).0 == .unsupported)
         precondition(discovery.inspect(provider: .gemini, enabled: true, paused: false).0 == .unavailable)
+        precondition(GeminiAXAdapter().provider == .gemini && GeminiAXAdapter().verifiedLayout == nil)
         precondition(discovery.inspect(provider: .claude, enabled: true, paused: true).0 == .paused)
         testTreeBounds()
         testChatGPTExtraction()
