@@ -1,5 +1,5 @@
 use crate::store::Store;
-use crate::types::{hash, Result};
+use crate::types::{hash, CoreError, Result};
 use rusqlite::params;
 use serde::Serialize;
 
@@ -31,7 +31,7 @@ impl Store {
                  AND b.archived_at IS NULL
              )
              SELECT board,board_title,id,title,activity FROM eligible
-             WHERE position=1 AND activity<=?1 ORDER BY activity,id LIMIT 10",
+             WHERE position=1 AND activity<=?1 ORDER BY activity,id",
         )?;
         let items = query
             .query_map(params![cutoff], |r| {
@@ -49,7 +49,7 @@ impl Store {
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(items)
+        self.visible_items(items, timestamp)
     }
 }
 
@@ -102,7 +102,7 @@ mod tests {
 
 use crate::centroids::{cosine, normalize};
 use crate::suggestions::BOARD_SIMILARITY;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 #[derive(Serialize)]
 pub struct Rediscovery {
@@ -115,12 +115,12 @@ impl Store {
     pub fn rediscovery(&self, timestamp: i64, days: i64) -> Result<Rediscovery> {
         Ok(Rediscovery {
             dormant: self.dormant_items(timestamp, days)?,
-            tasks: self.open_rediscovery_tasks()?,
-            related: self.related_rediscovery_conversations(BOARD_SIMILARITY)?,
+            tasks: self.open_rediscovery_tasks(timestamp)?,
+            related: self.related_rediscovery_conversations(BOARD_SIMILARITY, timestamp)?,
         })
     }
 
-    pub fn open_rediscovery_tasks(&self) -> Result<Vec<RediscoveryItem>> {
+    pub fn open_rediscovery_tasks(&self, timestamp: i64) -> Result<Vec<RediscoveryItem>> {
         let mut query=self.db.prepare_cached(
             "WITH eligible AS (
               SELECT b.id AS board,b.title AS board_title,k.id,k.title,k.updated_at,k.due_at,k.created_at,
@@ -130,7 +130,7 @@ impl Store {
                AND k.task_state='open' AND k.superseded_by IS NULL
             )
             SELECT board,board_title,id,title,updated_at,due_at FROM eligible WHERE position=1
-              ORDER BY due_at IS NULL,due_at,created_at,id LIMIT 10",
+              ORDER BY due_at IS NULL,due_at,created_at,id",
         )?;
         let tasks = query
             .query_map([], |r| {
@@ -148,12 +148,13 @@ impl Store {
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(tasks)
+        self.visible_items(tasks, timestamp)
     }
 
     pub fn related_rediscovery_conversations(
         &self,
         threshold: f64,
+        timestamp: i64,
     ) -> Result<Vec<RediscoveryItem>> {
         if !(0.0..=1.0).contains(&threshold) {
             return Err(crate::types::CoreError::InvalidInput);
@@ -214,7 +215,10 @@ impl Store {
         }
         let mut ranked: Vec<_> = candidates.into_iter().collect();
         ranked.sort_by(|(ai, (a, ..)), (bi, (b, ..))| b.total_cmp(a).then_with(|| ai.cmp(bi)));
-        ranked.into_iter().take(10).map(|(id,(_,board,title))| {
+        let suppressed = self.suppressed_at(timestamp)?;
+        ranked.into_iter()
+            .filter(|(id,(_,board,_))| !suppressed.contains(&hash(&format!("related:{board}:{id}"))))
+            .take(10).map(|(id,(_,board,title))| {
             let (board_title, activity)=self.db.query_row(
                 "SELECT b.title,c.updated_at FROM boards b CROSS JOIN conversations c WHERE b.id=?1 AND c.id=?2",
                 params![board,id],|r|Ok((r.get(0)?,r.get(1)?)),
@@ -271,5 +275,130 @@ mod related_tests {
             result.related[0].conversation_id.as_deref(),
             Some(related.as_str())
         );
+    }
+}
+
+#[derive(Serialize)]
+pub struct Suppression {
+    pub fingerprint: String,
+    pub state: String,
+    pub snoozed_until: Option<i64>,
+}
+
+impl Store {
+    pub fn suppress_rediscovery(
+        &mut self,
+        fingerprint: &str,
+        days: Option<u8>,
+        timestamp: i64,
+    ) -> Result<()> {
+        if fingerprint.len() != 64
+            || !fingerprint.bytes().all(|byte| byte.is_ascii_hexdigit())
+            || days.is_some_and(|days| days != 7 && days != 30)
+        {
+            return Err(CoreError::InvalidInput);
+        }
+        let state = if days.is_some() {
+            "snoozed"
+        } else {
+            "dismissed"
+        };
+        let until = days.map(|days| timestamp.saturating_add(i64::from(days) * DAY_MS));
+        self.db.execute(
+            "INSERT INTO rediscovery_state(id,fingerprint,state,snoozed_until,updated_at) VALUES(?1,?2,?3,?4,?5)
+             ON CONFLICT(fingerprint) DO UPDATE SET state=?3,snoozed_until=?4,updated_at=?5",
+            params![uuid::Uuid::new_v4().to_string(),fingerprint,state,until,timestamp],
+        )?;
+        Ok(())
+    }
+
+    pub fn restore_rediscovery(&mut self, fingerprint: &str) -> Result<()> {
+        self.db.execute(
+            "DELETE FROM rediscovery_state WHERE fingerprint=?1",
+            [fingerprint],
+        )?;
+        Ok(())
+    }
+
+    pub fn rediscovery_suppression(&self, timestamp: i64) -> Result<Vec<Suppression>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT fingerprint,state,snoozed_until FROM rediscovery_state
+             WHERE state='dismissed' OR snoozed_until>?1 ORDER BY updated_at DESC,fingerprint",
+        )?;
+        let rows = query
+            .query_map([timestamp], |r| {
+                Ok(Suppression {
+                    fingerprint: r.get(0)?,
+                    state: r.get(1)?,
+                    snoozed_until: r.get(2)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    fn suppressed_at(&self, timestamp: i64) -> Result<HashSet<String>> {
+        Ok(self
+            .rediscovery_suppression(timestamp)?
+            .into_iter()
+            .map(|entry| entry.fingerprint)
+            .collect())
+    }
+
+    fn visible_items(
+        &self,
+        items: Vec<RediscoveryItem>,
+        timestamp: i64,
+    ) -> Result<Vec<RediscoveryItem>> {
+        let suppressed = self.suppressed_at(timestamp)?;
+        Ok(items
+            .into_iter()
+            .filter(|item| !suppressed.contains(&item.fingerprint))
+            .take(10)
+            .collect())
+    }
+}
+
+#[cfg(test)]
+mod suppression_tests {
+    use super::*;
+    use crate::{knowledge::Kind, store::tests::TestDirectory};
+
+    #[test]
+    fn snooze_expires_and_dismissal_restores_across_restart() {
+        let dir = TestDirectory::new();
+        let mut store = Store::open(&dir.db()).unwrap();
+        let board = store.create_board("Fixture", "", "blue").unwrap();
+        store
+            .add_manual_item(&board, Kind::Task, "Task", "")
+            .unwrap();
+        let fingerprint = store
+            .open_rediscovery_tasks(0)
+            .unwrap()
+            .remove(0)
+            .fingerprint;
+        let time = 10 * DAY_MS;
+        store
+            .suppress_rediscovery(&fingerprint, Some(7), time)
+            .unwrap();
+        assert!(store
+            .open_rediscovery_tasks(time + 7 * DAY_MS - 1)
+            .unwrap()
+            .is_empty());
+        drop(store);
+        let mut store = Store::open(&dir.db()).unwrap();
+        assert_eq!(
+            store
+                .open_rediscovery_tasks(time + 7 * DAY_MS)
+                .unwrap()
+                .len(),
+            1
+        );
+        store
+            .suppress_rediscovery(&fingerprint, None, time)
+            .unwrap();
+        assert!(store.open_rediscovery_tasks(i64::MAX).unwrap().is_empty());
+        store.restore_rediscovery(&fingerprint).unwrap();
+        assert_eq!(store.open_rediscovery_tasks(time).unwrap().len(), 1);
     }
 }

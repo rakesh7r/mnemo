@@ -73,7 +73,7 @@ PARTIAL indicates that an acceptance criterion remains unverified or incomplete.
 | T61 | Timeline query | Stable ordering and unknown-date labels verified | PASS | `cargo test --locked --manifest-path core/Cargo.toml timeline_orders_equal` passed. Membership, conversation and confirmed card events use deterministic order, filter by kind and distinguish capture time from original timestamps. |
 | T62 | Rediscover dormant items | Fixed-clock tests at 13/14/15 days; archived items excluded | PASS | `cargo test --locked --manifest-path core/Cargo.toml dormant_cutoff` passed at 13, 14 and 15 days, using latest board/item activity and excluding archived boards. |
 | T63 | Rediscover tasks and related chats | Only confirmed open tasks; similarity threshold and exclusion tests pass | PASS | `cargo test --locked --manifest-path core/Cargo.toml rediscover_only_open` passed. Only confirmed open work, related fixture matches, and both pinned and already linked source exclusions verified. |
-| T64 | Snooze and dismiss | Suppression persists; snooze expires using fixed clock; restore works | PENDING | — |
+| T64 | Snooze and dismiss | Suppression persists; snooze expires using fixed clock; restore works | PASS | `cargo test --locked --manifest-path core/Cargo.toml snooze_expires` passed. Snooze boundary, restart, dismissal and restoration verified. Suppression applies before result limits. |
 | T65 | Workspace sidebar and navigation | Search, Boards, Rediscover, Settings reachable by keyboard | PENDING | — |
 | T66 | Boards list and detail UI | Create/pin/merge/archive and all tabs use real core data | PENDING | — |
 | T67 | Knowledge review and tasks UI | Confirm/reject/edit/source navigation and task status work | PENDING | — |
