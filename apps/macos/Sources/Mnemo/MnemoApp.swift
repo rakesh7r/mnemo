@@ -15,8 +15,8 @@ struct MnemoApp: App {
         .defaultSize(width: 1020, height: 680)
 
         MenuBarExtra {
-            Button("Open Mnemo") { showWorkspace() }
-            Button("Capture Settings") { showWorkspace() }
+            Button("Search") { showWorkspace(.search) }
+            Button("Capture Settings") { showWorkspace(.settings) }
             Button(workspace.consent.paused ? "Resume Capture" : "Pause Capture") {
                 Task { await workspace.setPaused(!workspace.consent.paused) }
             }
@@ -28,7 +28,8 @@ struct MnemoApp: App {
         }
     }
 
-    private func showWorkspace() {
+    private func showWorkspace(_ destination: WorkspaceDestination) {
+        workspace.destination = destination
         openWindow(id: "workspace")
         NSApplication.shared.activate(ignoringOtherApps: true)
     }

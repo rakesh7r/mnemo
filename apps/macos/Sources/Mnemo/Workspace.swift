@@ -7,12 +7,18 @@ struct CapturePolicy: Decodable {
     var sources: [String: String] = [:]
 }
 
+enum WorkspaceDestination: String, Hashable {
+    case search = "Search"
+    case settings = "Settings"
+}
+
 @MainActor
 final class Workspace: ObservableObject {
     @Published private(set) var core: MnemoCore?
     @Published private(set) var consent = CapturePolicy()
     @Published private(set) var captureBusy = false
     @Published var error: String?
+    @Published var destination: WorkspaceDestination? = .search
     @Published private(set) var permission = AXDiscovery.system.trusted()
 
     func start() async {
@@ -83,8 +89,23 @@ final class Workspace: ObservableObject {
                 _ = try core.setCaptureSource(provider: "chatgpt", source: "browser")
                 _ = try core.setCapturePaused(paused: false)
                 _ = try core.setCapturePaused(paused: true)
+                let empty = try Self.decode(SearchPage.self, core.search(
+                    text: "", provider: nil, from: nil, before: nil, offset: 0
+                ))
+                guard empty.results.isEmpty else { throw CocoaError(.fileReadUnknown) }
+                let id = try core.pasteConversation(
+                    provider: "gemini", title: "Launch fixture", user: "Synthetic keyword checkpoint", assistant: ""
+                )
+                let found = try Self.decode(SearchPage.self, core.search(
+                    text: "", provider: "gemini", from: 0, before: nil, offset: 0
+                ))
+                let excluded = try Self.decode(SearchPage.self, core.search(
+                    text: "", provider: "claude", from: nil, before: nil, offset: 0
+                ))
+                guard found.results.first?.conversation_id == id, excluded.results.isEmpty,
+                      found.mode == "keyword_only" else { throw CocoaError(.fileReadUnknown) }
             }
-            print("App launched, updated consent, paused capture and quit: passed")
+            print("App launch, temporary search data, filters, capture settings and quit: passed")
             fflush(stdout)
             NSApplication.shared.terminate(nil)
         } catch {
@@ -93,3 +114,6 @@ final class Workspace: ObservableObject {
         }
     }
 }
+
+// Every exported call retains the Rust object. The Rust worker serializes database access.
+extension MnemoCore: @unchecked Sendable {}

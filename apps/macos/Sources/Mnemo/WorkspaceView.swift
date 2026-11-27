@@ -5,32 +5,22 @@ struct WorkspaceView: View {
 
     var body: some View {
         NavigationSplitView {
-            List {
-                Label("Capture Settings", systemImage: "gearshape").font(.body.weight(.medium))
+            List(selection: $workspace.destination) {
+                Label("Search", systemImage: "magnifyingglass").tag(WorkspaceDestination.search)
+                Label("Settings", systemImage: "gearshape").tag(WorkspaceDestination.settings)
             }
             .navigationSplitViewColumnWidth(min: 170, ideal: 205)
         } detail: {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    Label("Local workspace", systemImage: "internaldrive")
-                        .font(.callout.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    Text("Keep your AI conversations.")
-                        .font(.system(size: 34, weight: .semibold))
-                    Text("Mnemo stores conversations and search indexes on this Mac. Capture starts paused and requires you to choose a source. Native capture requires Accessibility permission. Automatic capture is limited to verified layouts and explicitly selected sessions.")
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if workspace.core != nil {
-                        captureSettings
-                    } else if workspace.error == nil {
-                        ProgressView("Opening local workspace…")
-                    }
+            switch workspace.destination ?? .search {
+            case .search:
+                if let core = workspace.core {
+                    SearchView(core: core)
+                } else {
+                    ProgressView("Opening local workspace…")
                 }
-                .frame(maxWidth: 640, alignment: .leading)
-                .padding(36)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            case .settings:
+                settings
             }
-            .navigationTitle("Settings")
         }
         .alert("Mnemo", isPresented: Binding(get: { workspace.error != nil }, set: {
             if !$0 { workspace.error = nil }
@@ -39,6 +29,30 @@ struct WorkspaceView: View {
         } message: {
             Text(workspace.error ?? "")
         }
+    }
+
+    private var settings: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                Label("Local workspace", systemImage: "internaldrive")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Text("Keep your AI conversations.")
+                    .font(.system(size: 34, weight: .semibold))
+                Text("Mnemo stores conversations and search indexes on this Mac. Capture starts paused and requires you to choose a source. Native capture requires Accessibility permission. Automatic capture is limited to verified layouts and explicitly selected sessions.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if workspace.core != nil {
+                    captureSettings
+                } else if workspace.error == nil {
+                    ProgressView("Opening local workspace…")
+                }
+            }
+            .frame(maxWidth: 640, alignment: .leading)
+            .padding(36)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .navigationTitle("Settings")
     }
 
     private var captureSettings: some View {
