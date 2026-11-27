@@ -7,6 +7,7 @@ pub mod chunking;
 pub mod consent;
 pub mod conversations;
 pub mod embeddings;
+pub mod evidence;
 pub mod import;
 pub mod index_queue;
 pub mod indexing;

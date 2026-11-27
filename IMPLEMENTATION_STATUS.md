@@ -55,7 +55,7 @@ PARTIAL indicates that an acceptance criterion remains unverified or incomplete.
 | T43 | Add board migrations | Existing v1 DB upgrades without losing chats; fresh DB works | PASS | `CARGO_HOME="$PWD/.cargo-cache" cargo test --manifest-path core/Cargo.toml --locked store::tests`: 2 passed. A stored v1 conversation survived workspace migration, requeued for indexing and retained its exact text. Fresh schema and foreign keys verified. |
 | T44 | Board CRUD and archive | Create/rename/archive/restore persists after restart | PASS | `cargo test --locked --manifest-path core/Cargo.toml boards_persist_rename_archive_and_restore`: persisted create, rename, description/color edits, archive and restore across restart. |
 | T45 | Conversation membership | One chat belongs to two boards; unpin leaves source intact | PASS | `cargo test --locked --manifest-path core/Cargo.toml membership_is_independent` passed. Linking is idempotent and unlinking one board preserves the source and other membership. |
-| T46 | Excerpt pins | Unicode offsets resolve exactly; edited source invalidates pin | PENDING | — |
+| T46 | Excerpt pins | Unicode offsets resolve exactly; edited source invalidates pin | PASS | `cargo test --locked --manifest-path core/Cargo.toml excerpt_uses_unicode` passed. Emoji and decomposed Unicode span resolves exactly; edited source invalidates the pin and stale revisions are rejected. |
 | T47 | Board merge/delete | Union preserves memberships; deleting board preserves chats | PENDING | — |
 | T48 | Manual knowledge cards | All six kinds persist and edit correctly | PENDING | — |
 | T49 | Task lifecycle | Only confirmed tasks enter open list; completion survives restart | PENDING | — |

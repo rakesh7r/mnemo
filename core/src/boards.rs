@@ -1,3 +1,4 @@
+use crate::evidence::{resolve, EvidenceSpan};
 use crate::store::Store;
 use crate::types::{now, CoreError, Result};
 use rusqlite::{params, Connection, OptionalExtension, Row};
@@ -13,6 +14,15 @@ pub struct Board {
     pub created_at: i64,
     pub updated_at: i64,
     pub archived_at: Option<i64>,
+}
+
+#[derive(Serialize)]
+pub struct BoardPin {
+    pub id: String,
+    pub span: EvidenceSpan,
+    pub text: Option<String>,
+    pub stale: bool,
+    pub position: i64,
 }
 
 impl Store {
@@ -87,6 +97,71 @@ impl Store {
             .query_map([board], crate::conversations::conversation_from_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
+    }
+
+    pub fn pin_excerpt(&mut self, board: &str, span: &EvidenceSpan) -> Result<String> {
+        let tx = self.db.transaction()?;
+        require_active_board(&tx, board)?;
+        resolve(&tx, span)?;
+        let id = Uuid::new_v4().to_string();
+        let timestamp = now();
+        tx.execute(
+            "INSERT INTO board_pins(id,board_id,message_id,revision,start_offset,end_offset,position,created_at)
+             VALUES(?1,?2,?3,?4,?5,?6,(SELECT COALESCE(max(position)+1,0) FROM board_pins WHERE board_id=?2),?7)",
+            params![id,board,span.message_id,span.revision,span.start_offset,span.end_offset,timestamp],
+        )?;
+        touch_board(&tx, board, timestamp)?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    pub fn unpin_excerpt(&mut self, board: &str, id: &str) -> Result<()> {
+        let tx = self.db.transaction()?;
+        require_active_board(&tx, board)?;
+        exists(tx.execute(
+            "DELETE FROM board_pins WHERE board_id=?1 AND id=?2",
+            params![board, id],
+        )?)?;
+        touch_board(&tx, board, now())?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn board_pins(&self, board: &str) -> Result<Vec<BoardPin>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT id,message_id,revision,start_offset,end_offset,position FROM board_pins
+             WHERE board_id=?1 ORDER BY position,id",
+        )?;
+        let rows = query
+            .query_map([board], |row| {
+                Ok((
+                    row.get(0)?,
+                    EvidenceSpan {
+                        message_id: row.get(1)?,
+                        revision: row.get(2)?,
+                        start_offset: row.get(3)?,
+                        end_offset: row.get(4)?,
+                    },
+                    row.get(5)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows.into_iter()
+            .map(|(id, span, position)| {
+                let text = match resolve(&self.db, &span) {
+                    Ok(text) => Some(text),
+                    Err(CoreError::InvalidInput | CoreError::NotFound) => None,
+                    Err(error) => return Err(error),
+                };
+                Ok(BoardPin {
+                    id,
+                    stale: text.is_none(),
+                    text,
+                    span,
+                    position,
+                })
+            })
+            .collect()
     }
 
     pub fn list_boards(&self, archived: bool) -> Result<Vec<Board>> {
@@ -253,5 +328,36 @@ pub(crate) mod tests {
             store.conversation(&id).unwrap().messages[0].content,
             "Same source"
         );
+    }
+
+    #[test]
+    fn excerpt_uses_unicode_scalar_offsets_and_marks_revisions_stale() {
+        use crate::conversations::tests::turn;
+        use crate::types::Provider;
+        let mut store = Store::memory().unwrap();
+        let id = store
+            .create_conversation(Provider::Gemini, "Fixture", &[turn("x🧪e\u{301}z")])
+            .unwrap();
+        let message = store.conversation(&id).unwrap().messages.remove(0);
+        let board = store.create_board("Test", "", "blue").unwrap();
+        let span = EvidenceSpan {
+            message_id: message.id.clone(),
+            revision: 1,
+            start_offset: 1,
+            end_offset: 4,
+        };
+        let pin = store.pin_excerpt(&board, &span).unwrap();
+        let pins = store.board_pins(&board).unwrap();
+        assert_eq!(pins[0].id, pin);
+        assert_eq!(pins[0].text.as_deref(), Some("🧪e\u{301}"));
+        store
+            .edit_message(&message.id, &turn("New revision"))
+            .unwrap();
+        let pins = store.board_pins(&board).unwrap();
+        assert!(pins[0].stale);
+        assert!(pins[0].text.is_none());
+        assert!(store.pin_excerpt(&board, &span).is_err());
+        store.unpin_excerpt(&board, &pin).unwrap();
+        assert!(store.board_pins(&board).unwrap().is_empty());
     }
 }
