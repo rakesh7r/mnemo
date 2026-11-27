@@ -1,0 +1,106 @@
+# Implementation status
+
+PARTIAL indicates that an acceptance criterion remains unverified or incomplete. PENDING indicates that no verification has run.
+
+## Environment
+
+- Apple Silicon arm64, macOS 27.2.1 build 26B131, Swift 6.4.2 Command Line Tools SDK, Rust/Cargo 1.84.1, Node 24.18.0, SQLite CLI 3.54.0.
+- Full Xcode is unavailable through the active developer directory. Swift Package Manager can target macOS 14 with the Command Line Tools SDK.
+- Initial Git working tree was clean and contained requirements and agent guidance only.
+
+| Task | Work | Acceptance criteria | Status | Verification and actual result |
+|---|---|---|---|---|
+| T01 | Inspect repo, macOS/Xcode/Rust/Node availability; record versions and constraints | Environment report exists; no unrelated files changed | PASS | `git status --short`, `sw_vers`, `swift --version`, `xcodebuild -version`, `rustc --version`, `cargo --version`, `node --version`, `sqlite3 --version`. Recorded above. |
+| T02 | Initialize workspace, Swift app project, scripts and pinned dependencies | `cargo check` and Swift project build succeed where toolchain exists | PENDING | — |
+| T03 | Define shared types and error codes | Serialization round-trip tests for all providers/roles; invalid enums rejected | PENDING | — |
+| T04 | Create versioned SQLite migrations | Fresh DB and reopen tests pass; FK enforcement verified | PENDING | — |
+| T05 | Implement conversation/message CRUD | Insert/read/update/delete integration test passes | PENDING | — |
+| T06 | Implement snapshot validation | Reject oversized, malformed and disallowed-origin fixtures | PENDING | — |
+| T07 | Implement identity reconciliation | Replay same snapshot 10 times yields same row counts; repeated identical turns remain distinct | PENDING | — |
+| T08 | Handle streaming, revisions and partial snapshots | 20 incremental updates produce one message; partial snapshot preserves older turns | PENDING | — |
+| T09 | Implement persistent indexing queue | Crash/restart simulation recovers pending job; stale revision rejected | PENDING | — |
+| T10 | Implement tokenizer-aware chunker | Unicode, code, empty and long-text tests; no chunk exceeds limit | PENDING | — |
+| T11 | Implement FTS5 indexing/search | Exact error string and keyword fixtures retrieved; deletion removes results | PENDING | — |
+| T12 | Implement sqlite-vec index | Known-vector nearest-neighbor and deletion tests pass | PENDING | — |
+| T13 | Implement model setup and checksum validation | Missing/corrupt model handled; real model produces finite normalized 384-vector if available | PENDING | — |
+| T14 | Implement background embedding worker | Batch job persists vectors; retry/cancel/restart tests pass | PENDING | — |
+| T15 | Implement hybrid ranking and filters | Fixture relevant result in top 3; filters never return excluded provider/date | PENDING | — |
+| T16 | Expose Rust core through UniFFI | Swift integration test inserts snapshot and retrieves result | PENDING | — |
+| T17 | Implement consent settings and pause generation | Capture rejected before consent and after pause, including in-flight event | PENDING | — |
+| T18 | Build AX permission and discovery service | Permission denied/revoked handled without crash; no collection when denied | PENDING | — |
+| T19 | Build bounded AX tree inspector and observer | Synthetic tree traversal limits tested; diagnostic output contains no chat text | PENDING | — |
+| T20 | Implement ChatGPT native adapter | Synthetic fixture extracts roles/text; actual app test recorded PASS or BLOCKED | PENDING | — |
+| T21 | Implement Claude native adapter | Same fixture/live gate as T20; unsupported structure fails safely | PENDING | — |
+| T22 | Implement Gemini native adapter/discovery | Verified app/PWA capability or explicit unavailable status; fixture tests pass | PENDING | — |
+| T23 | Wire native capture scheduler | Foreground-only, debounce, stop and streaming tests pass | PENDING | — |
+| T24 | Implement normalized JSON and manual import | Preview/import/reimport tests show stable counts; invalid file rejected | PENDING | — |
+| T25 | Implement ChatGPT export parser | Active branch fixture imported correctly; unsupported parts reported | PENDING | — |
+| T26 | Build menu bar app and onboarding | Launch, consent, permission state, pause and quit smoke test | PENDING | — |
+| T27 | Build search window and result list | Query, filters, keyboard navigation and empty/error states work | PENDING | — |
+| T28 | Build conversation detail | Original text/roles preserved; copy and validated source link work | PENDING | — |
+| T29 | Build settings, diagnostics and import UI | All controls connected to real core actions; no placeholder buttons | PENDING | — |
+| T30 | Implement deletion/reindex controls | Deleted conversation absent from all tables/indexes; stale job cannot recreate it | PENDING | — |
+| T31 | Implement global shortcut and optional login item | Shortcut opens search; conflict handled; login disabled by default | PENDING | — |
+| T32 | Scaffold MV3 extension with provider consent | Extension builds; no host permission until user enables provider | PENDING | — |
+| T33 | Implement ChatGPT DOM adapter | Synthetic DOM + mutation + route change tests pass | PENDING | — |
+| T34 | Implement Claude DOM adapter | Same tests; unknown DOM fails safely | PENDING | — |
+| T35 | Implement Gemini DOM adapter | Same tests; unknown DOM fails safely | PENDING | — |
+| T36 | Implement native host and socket transport | Valid event reaches core; invalid/oversized sender payload rejected | PENDING | — |
+| T37 | Integrate extension pause/private rules and source arbitration | Incognito/paused events rejected; no duplicate verified session | PENDING | — |
+| T38 | Run real provider validation | Record installed versions, full/partial capture, streaming, edits, long chats; mark unavailable apps BLOCKED | PENDING | — |
+| T39 | Run offline and security tests | After model setup, search/index succeeds offline; no outbound application requests; logs sanitized | PENDING | — |
+| T40 | Run performance benchmark | Record dataset, hardware, p50/p95, memory and idle CPU against targets below | PENDING | — |
+| T41 | Package debug/release app and extension | Reproducible `.app` and extension bundle built on supported host; signing status documented | PENDING | — |
+| T42 | Write README, privacy, troubleshooting and final report | Fresh setup instructions, commands, test results, provider matrix and limitations complete | PENDING | — |
+| T43 | Add board migrations | Existing v1 DB upgrades without losing chats; fresh DB works | PENDING | — |
+| T44 | Board CRUD and archive | Create/rename/archive/restore persists after restart | PENDING | — |
+| T45 | Conversation membership | One chat belongs to two boards; unpin leaves source intact | PENDING | — |
+| T46 | Excerpt pins | Unicode offsets resolve exactly; edited source invalidates pin | PENDING | — |
+| T47 | Board merge/delete | Union preserves memberships; deleting board preserves chats | PENDING | — |
+| T48 | Manual knowledge cards | All six kinds persist and edit correctly | PENDING | — |
+| T49 | Task lifecycle | Only confirmed tasks enter open list; completion survives restart | PENDING | — |
+| T50 | Source evidence validation | Invalid IDs, revisions and spans rejected | PENDING | — |
+| T51 | Board-scoped hybrid search | Results never leak from another board; manual notes searchable | PENDING | — |
+| T52 | Conversation centroid generation | Deterministic normalized vectors; no mixed model dimensions | PENDING | — |
+| T53 | Cluster suggestions | Labeled fixture with three related chats yields suggestion; unrelated fixture excluded | PENDING | — |
+| T54 | Suggestion review and suppression | Accept creates board once; dismiss persists; near-duplicate suppressed | PENDING | — |
+| T55 | Provider abstraction and Disabled mode | Missing provider handled; no generation or network when disabled; manual workspace works | PENDING | — |
+| T56 | Extraction job worker | Cancel/restart/revision race tests pass | PENDING | — |
+| T57 | Structured extraction parser | Malformed JSON, fabricated quote and injection fixtures rejected or safely treated as data | PENDING | — |
+| T58 | Extraction contract validation | Run 20 synthetic windows through test transport; report validation results separately from real inference; live evaluation at T91 | PENDING | — |
+| T59 | Review and correction workflow | Reject/confirm/edit persists; rerun does not overwrite correction | PENDING | — |
+| T60 | Source-backed summaries | Each generated bullet resolves evidence; edits invalidate summary | PENDING | — |
+| T61 | Timeline query | Stable ordering and unknown-date labels verified | PENDING | — |
+| T62 | Rediscover dormant items | Fixed-clock tests at 13/14/15 days; archived items excluded | PENDING | — |
+| T63 | Rediscover tasks and related chats | Only confirmed open tasks; similarity threshold and exclusion tests pass | PENDING | — |
+| T64 | Snooze and dismiss | Suppression persists; snooze expires using fixed clock; restore works | PENDING | — |
+| T65 | Workspace sidebar and navigation | Search, Boards, Rediscover, Settings reachable by keyboard | PENDING | — |
+| T66 | Boards list and detail UI | Create/pin/merge/archive and all tabs use real core data | PENDING | — |
+| T67 | Knowledge review and tasks UI | Confirm/reject/edit/source navigation and task status work | PENDING | — |
+| T68 | Rediscover UI | Open/pin/snooze/dismiss update persisted state; empty states work | PENDING | — |
+| T69 | Derived-data deletion | Source delete removes all derived text/indexes; stale workers cannot recreate it | PENDING | — |
+| T70 | End-to-end workspace test | Import three providers → search → board → card → rediscover → restart → delete | PENDING | — |
+| T71 | Workspace performance and privacy | Benchmark 100 boards/10k chunks; offline core and Disabled mode have no outbound requests | PENDING | — |
+| T72 | Rebuild and package complete workspace | Full app/core/extension tests and packaging rerun; artifacts recorded | PENDING | — |
+| T73 | Final documentation and report | Updated README, architecture, model licenses, provider policy limitations, task status and exact run commands | PENDING | — |
+| T74 | Review provider policies and installed CLI versions | Dated compliance matrix; ambiguous integrations blocked | PENDING | — |
+| T75 | Add CLI source kinds and migration | Existing chats preserved; CLI source filters round-trip | PENDING | — |
+| T76 | Implement Codex transcript parser | Synthetic partial/rotated JSONL fixtures; replay idempotent | PENDING | — |
+| T77 | Implement Claude Code transcript parser | Same checks; unknown events ignored safely | PENDING | — |
+| T78 | Implement scoped transcript watcher | Pause/revoke and directory escape tests pass | PENDING | — |
+| T79 | Exclude Mnemo sessions | Generated session never re-ingested; unknown identity fails closed | PENDING | — |
+| T80 | Implement provider discovery and health | Missing, unsupported, auth-required and policy-blocked fixtures pass | PENDING | — |
+| T81 | Implement bounded subprocess transport | Timeout, cancellation, output cap and no shell interpolation tests pass | PENDING | — |
+| T82 | Implement Codex app-server adapter | Protocol fixtures pass; live auth and inference separately recorded | PENDING | — |
+| T83 | Implement Claude policy gate | Consumer subscription inference disabled absent documented permission; no credential access | PENDING | — |
+| T84 | Implement optional Ollama adapter | Loopback-only and cloud model rejection tests; missing runtime handled | PENDING | — |
+| T85 | Implement consent and payload preview | No remote call before approval; cross-provider and revocation tests pass | PENDING | — |
+| T86 | Implement secret filtering | Known synthetic keys redacted; excluded sources never transmitted | PENDING | — |
+| T87 | Persist intelligence queue and cache | Restart, deduplication, stale revision and cancellation tests pass | PENDING | — |
+| T88 | Implement usage limits and retry policy | 11th daily attempt blocked at default budget; no paid fallback | PENDING | — |
+| T89 | Build intelligence and CLI settings UI | Provider status, consent, queue, cancel and directory selection functional | PENDING | — |
+| T90 | Implement Ask Board | Only scoped excerpts retrieved; invalid citations rejected; Disabled fallback works | PENDING | — |
+| T91 | Validate real provider extraction | 20 synthetic windows evaluated on authorized available provider; report precision/recall, latency and usage or BLOCKED | PENDING | — |
+| T92 | Run adversarial integration tests | Injection cannot trigger tools, filesystem access or capture loop; unsupported isolation blocks provider | PENDING | — |
+| T93 | Run full offline/remote lifecycle tests | Offline core no outbound; approved synthetic remote job only; deletion/revocation prevents stale writes | PENDING | — |
+| T94 | Final build, package and report | All suites rerun; actual artifacts, task status, policy matrix, costs/limits and blockers documented | PENDING | — |
