@@ -79,7 +79,7 @@ impl Store {
                 request: GenerationRequest {
                     id:row.get(0)?,operation:Operation::ExtractItems,schema_version:1,provider:kind,
                     model:row.get(2)?,sources:vec![SourceWindow {
-                        message_id:row.get(3)?,revision:row.get(4)?,role:row.get(5)?,text:row.get(6)?,
+                        message_id:row.get(3)?,revision:row.get(4)?,start_offset:0,role:row.get(5)?,text:row.get(6)?,
                     }],question:None,consent_generation:consent.generation,
                 },
             }),

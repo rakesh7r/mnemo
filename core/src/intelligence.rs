@@ -56,6 +56,8 @@ pub enum Operation {
 pub struct SourceWindow {
     pub message_id: String,
     pub revision: u32,
+    #[serde(default)]
+    pub start_offset: usize,
     pub role: String,
     pub text: String,
 }

@@ -19,6 +19,7 @@ pub mod knowledge;
 mod maintenance;
 pub mod search;
 pub mod store;
+pub mod structured;
 pub mod suggestions;
 pub mod types;
 pub mod vectors;
