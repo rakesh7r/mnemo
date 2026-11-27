@@ -18,6 +18,7 @@ pub mod import;
 pub mod index_queue;
 pub mod indexing;
 pub mod intelligence;
+pub mod intelligence_queue;
 pub mod knowledge;
 mod maintenance;
 pub mod ollama;
