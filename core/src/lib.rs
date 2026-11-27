@@ -32,3 +32,6 @@ uniffi::setup_scaffolding!();
 
 #[cfg(test)]
 mod benchmarks;
+
+#[cfg(test)]
+mod workspace_flow;
