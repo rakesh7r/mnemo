@@ -220,6 +220,13 @@ impl Transcript {
             || text.contains('\0')
             || trim.starts_with("<environment_context>")
             || trim.starts_with("# AGENTS.md instructions")
+            || [
+                "<system-reminder>",
+                "<local-command-stdout>",
+                "<local-command-stderr>",
+            ]
+            .iter()
+            .any(|marker| trim.contains(marker))
         {
             return Ok(());
         }
