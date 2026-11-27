@@ -1,8 +1,10 @@
 use crate::index_queue::IndexJob;
 use crate::store::Store;
-use crate::types::{normalize, CoreError, Result};
+use crate::types::{normalize, CoreError, Provider, Result};
+use crate::vectors::vector_bytes;
 use rusqlite::{params, Connection};
 use serde::Serialize;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Serialize)]
 pub struct SearchResult {
@@ -61,13 +63,49 @@ impl Store {
         offset: u32,
         limit: u32,
     ) -> Result<Vec<SearchResult>> {
+        self.search(input, None, &SearchFilter::default(), offset, limit)
+    }
+
+    pub fn search(
+        &self,
+        input: &str,
+        vector: Option<&[f32]>,
+        filter: &SearchFilter,
+        offset: u32,
+        limit: u32,
+    ) -> Result<Vec<SearchResult>> {
         if input.len() > 4096 || input.contains('\0') {
             return Err(CoreError::InvalidInput);
         }
         let input = normalize(input.trim());
+        let provider = filter.provider.map(Provider::key);
         if input.is_empty() {
-            return Ok(Vec::new());
+            let mut query = self.db.prepare_cached(
+                "SELECT c.id, m.id, c.provider, c.source_kind, c.title,
+                 COALESCE(c.created_at, c.captured_at), substr(m.content, 1, 1536)
+                 FROM conversations c JOIN messages m ON m.id = (
+                     SELECT id FROM messages WHERE conversation_id = c.id ORDER BY ordinal, id LIMIT 1
+                 )
+                 WHERE (?1 IS NULL OR c.provider = ?1)
+                   AND (?2 IS NULL OR COALESCE(c.created_at, c.captured_at) >= ?2)
+                   AND (?3 IS NULL OR COALESCE(c.created_at, c.captured_at) < ?3)
+                 ORDER BY c.updated_at DESC, c.id LIMIT ?4 OFFSET ?5",
+            )?;
+            let rows = query
+                .query_map(
+                    params![
+                        provider,
+                        filter.from,
+                        filter.before,
+                        limit.clamp(1, 100),
+                        offset
+                    ],
+                    read_result,
+                )?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            return Ok(rows);
         }
+
         let terms: Vec<_> = input
             .split(|ch: char| !ch.is_alphanumeric())
             .filter(|term| !term.is_empty())
@@ -78,46 +116,110 @@ impl Store {
         let literal = input
             .chars()
             .any(|ch| !ch.is_alphanumeric() && !ch.is_whitespace());
-        let sql = if literal {
-            "SELECT c.id, m.id, c.provider, c.source_kind, c.title, COALESCE(c.created_at, c.captured_at), ch.text
-             FROM chunks ch JOIN messages m ON m.id = ch.message_id
-             JOIN conversations c ON c.id = m.conversation_id
-             WHERE instr((SELECT text FROM chunk_fts WHERE rowid = ch.rowid), ?1) > 0
-             GROUP BY m.id ORDER BY max(c.updated_at) DESC, min(ch.rowid) LIMIT ?2 OFFSET ?3"
+        let keywords = if literal {
+            self.candidates(
+                "SELECT rowid, 0.0 AS score FROM chunk_fts WHERE instr(text, ?1) > 0",
+                &input,
+                filter,
+            )?
         } else if expression.is_empty() {
-            return Ok(Vec::new());
+            Vec::new()
         } else {
-            "WITH ranked AS MATERIALIZED (
-                 SELECT rowid AS chunk_id, bm25(chunk_fts) AS rank
-                 FROM chunk_fts WHERE chunk_fts MATCH ?1
-             ), hits AS (
-                 SELECT c.id AS conversation_id, m.id AS message_id, c.provider, c.source_kind,
-                        c.title, COALESCE(c.created_at, c.captured_at) AS date, ch.text,
-                        ranked.rank, ch.rowid,
-                        row_number() OVER (PARTITION BY m.id ORDER BY ranked.rank, ch.rowid) AS position
-                 FROM ranked JOIN chunks ch ON ch.rowid = ranked.chunk_id
-                 JOIN messages m ON m.id = ch.message_id JOIN conversations c ON c.id = m.conversation_id
-             )
-             SELECT conversation_id, message_id, provider, source_kind, title, date, text FROM hits
-             WHERE position = 1 ORDER BY rank, rowid LIMIT ?2 OFFSET ?3"
+            self.candidates(
+                "SELECT rowid, bm25(chunk_fts) AS score FROM chunk_fts WHERE chunk_fts MATCH ?1",
+                &expression,
+                filter,
+            )?
         };
-        let mut query = self.db.prepare_cached(sql)?;
-        let needle = if literal { &input } else { &expression };
+        let vectors = match vector {
+            Some(vector) => self.candidates(
+                "SELECT rowid, vec_distance_cosine(embedding, ?1) AS score FROM chunk_vectors",
+                &vector_bytes(vector)?,
+                filter,
+            )?,
+            None => Vec::new(),
+        };
+        let mut fused = HashMap::new();
+        for candidates in [&keywords, &vectors] {
+            for (rank, id) in candidates.iter().enumerate() {
+                *fused.entry(*id).or_insert(0.0_f64) += 1.0 / (61 + rank) as f64;
+            }
+        }
+        let mut ranked: Vec<_> = fused.into_iter().collect();
+        ranked.sort_by(|(left_id, left_score), (right_id, right_score)| {
+            right_score
+                .total_cmp(left_score)
+                .then_with(|| left_id.cmp(right_id))
+        });
+        let mut query = self.db.prepare_cached(
+            "SELECT c.id, m.id, c.provider, c.source_kind, c.title,
+                    COALESCE(c.created_at, c.captured_at), ch.text
+             FROM chunks ch JOIN messages m ON m.id = ch.message_id
+             JOIN conversations c ON c.id = m.conversation_id WHERE ch.rowid = ?1",
+        )?;
+        let mut seen = HashSet::new();
+        let mut results = Vec::new();
+        for (chunk, _) in ranked {
+            let hit = query.query_row([chunk], read_result)?;
+            if !seen.insert(hit.message_id.clone()) || seen.len() <= offset as usize {
+                continue;
+            }
+            results.push(hit);
+            if results.len() == limit.clamp(1, 100) as usize {
+                break;
+            }
+        }
+        Ok(results)
+    }
+
+    fn candidates(
+        &self,
+        source_sql: &str,
+        needle: &dyn rusqlite::ToSql,
+        filter: &SearchFilter,
+    ) -> Result<Vec<i64>> {
+        let sql = format!(
+            "WITH scored AS MATERIALIZED ({source_sql})
+             SELECT ch.rowid FROM scored JOIN chunks ch ON ch.rowid = scored.rowid
+             JOIN messages m ON m.id = ch.message_id JOIN conversations c ON c.id = m.conversation_id
+             WHERE (?2 IS NULL OR c.provider = ?2)
+               AND (?3 IS NULL OR COALESCE(c.created_at, c.captured_at) >= ?3)
+               AND (?4 IS NULL OR COALESCE(c.created_at, c.captured_at) < ?4)
+             ORDER BY scored.score, ch.rowid LIMIT 50"
+        );
+        let mut query = self.db.prepare_cached(&sql)?;
         let rows = query
-            .query_map(params![needle, limit.clamp(1, 100), offset], |row| {
-                Ok(SearchResult {
-                    conversation_id: row.get(0)?,
-                    message_id: row.get(1)?,
-                    provider: row.get(2)?,
-                    source_kind: row.get(3)?,
-                    title: row.get(4)?,
-                    date: row.get(5)?,
-                    snippet: row.get(6)?,
-                })
-            })?
+            .query_map(
+                params![
+                    needle,
+                    filter.provider.map(Provider::key),
+                    filter.from,
+                    filter.before
+                ],
+                |row| row.get(0),
+            )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     }
+}
+
+#[derive(Default)]
+pub struct SearchFilter {
+    pub provider: Option<Provider>,
+    pub from: Option<i64>,
+    pub before: Option<i64>,
+}
+
+fn read_result(row: &rusqlite::Row<'_>) -> rusqlite::Result<SearchResult> {
+    Ok(SearchResult {
+        conversation_id: row.get(0)?,
+        message_id: row.get(1)?,
+        provider: row.get(2)?,
+        source_kind: row.get(3)?,
+        title: row.get(4)?,
+        date: row.get(5)?,
+        snippet: row.get(6)?,
+    })
 }
 
 pub(crate) fn insert_search_chunk(
@@ -184,5 +286,56 @@ mod tests {
                 .unwrap(),
             0
         );
+    }
+
+    #[test]
+    fn hybrid_filters_precede_candidate_limits_and_ranking() {
+        use crate::vectors::{write_vector, DIMENSIONS};
+
+        let mut store = Store::memory().unwrap();
+        let mut vector = vec![0.0; DIMENSIONS];
+        vector[0] = 1.0;
+        let mut wanted = String::new();
+        for index in 0..55 {
+            let provider = if index >= 53 {
+                Provider::Claude
+            } else {
+                Provider::Chatgpt
+            };
+            let id = store
+                .create_conversation(provider, "Fixture", &[turn("compiler message")])
+                .unwrap();
+            store
+                .db
+                .execute(
+                    "UPDATE conversations SET created_at = ?2 WHERE id = ?1",
+                    params![id, index],
+                )
+                .unwrap();
+            let job = store.claim_index_job(0).unwrap().unwrap();
+            store.index_keyword_job(&job).unwrap();
+            let chunk = store
+                .db
+                .query_row(
+                    "SELECT rowid FROM chunks WHERE message_id = ?1",
+                    [&job.message_id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            write_vector(&store.db, chunk, &vector).unwrap();
+            if index == 54 {
+                wanted = id;
+            }
+        }
+        let filter = SearchFilter {
+            provider: Some(Provider::Claude),
+            from: Some(54),
+            before: Some(55),
+        };
+        for query in ["compiler", "semantic-only", ""] {
+            let hits = store.search(query, Some(&vector), &filter, 0, 20).unwrap();
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].conversation_id, wanted);
+        }
     }
 }
