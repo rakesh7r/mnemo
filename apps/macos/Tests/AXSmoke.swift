@@ -27,6 +27,7 @@ struct AXSmoke {
         precondition(discovery.inspect(provider: .gemini, enabled: true, paused: false).0 == .unavailable)
         precondition(discovery.inspect(provider: .claude, enabled: true, paused: true).0 == .paused)
         testTreeBounds()
+        testChatGPTExtraction()
         print("AX tree bounds and sanitized diagnostics: passed")
         print("AX permission, revocation, signature and paused state fixtures: passed")
     }
@@ -58,5 +59,30 @@ struct AXSmoke {
             clock: { seconds += 1; return seconds }
         )
         precondition(timed.inspect(0) { _, _ in true }.visited == 1)
+    }
+
+    static func testChatGPTExtraction() {
+        precondition(ChatGPTAXAdapter().verifiedLayout == nil)
+        var fixture = NativeAXExtractor(layout: NativeAXLayout(
+            transcriptIdentifier: "fixture-chatgpt", userPrefix: "fixture-user-", assistantPrefix: "fixture-ai-"
+        ))
+        _ = fixture.accept(depth: 0, role: "AXGroup", identifier: "fixture-chatgpt") {
+            fatalError("Read an unrelated value")
+        }
+        _ = fixture.accept(depth: 1, role: "AXTextArea", identifier: "fixture-user-draft") {
+            fatalError("Read a draft")
+        }
+        _ = fixture.accept(depth: 1, role: "AXStaticText", identifier: "fixture-user-1") {
+            "How does a fixture work?"
+        }
+        _ = fixture.accept(depth: 1, role: "AXStaticText", identifier: "fixture-ai-1") {
+            "This is the synthetic answer."
+        }
+        _ = fixture.accept(depth: 0, role: "AXStaticText", identifier: "fixture-ai-settings") {
+            fatalError("Read text outside the transcript")
+        }
+        precondition(fixture.turns.map(\.role) == [.user, .assistant])
+        precondition(fixture.turns.last?.text == "This is the synthetic answer.")
+        print("ChatGPT synthetic role extraction and draft exclusion: passed")
     }
 }

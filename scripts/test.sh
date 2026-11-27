@@ -13,5 +13,6 @@ swiftc -target arm64-apple-macosx14.0 -module-cache-path "$output/clang-cache" \
 "$output/core-smoke"
 swiftc -target arm64-apple-macosx14.0 -module-cache-path "$output/clang-cache" \
   -parse-as-library "$root/apps/macos/Sources/Mnemo/AXDiscovery.swift" \
-  "$root/apps/macos/Sources/Mnemo/AXTree.swift" "$root/apps/macos/Tests/AXSmoke.swift" -o "$output/ax-smoke"
+  "$root/apps/macos/Sources/Mnemo/AXTree.swift" \
+  "$root/apps/macos/Sources/Mnemo/ChatGPTAXAdapter.swift" "$root/apps/macos/Tests/AXSmoke.swift" -o "$output/ax-smoke"
 "$output/ax-smoke"
