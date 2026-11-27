@@ -58,6 +58,7 @@ impl Store {
             include_str!("migrations/004.sql"),
             include_str!("migrations/005.sql"),
             include_str!("migrations/006.sql"),
+            include_str!("migrations/007.sql"),
         ];
         let current: usize = version.try_into().map_err(|_| CoreError::Storage)?;
         for (index, sql) in MIGRATIONS
@@ -139,7 +140,7 @@ pub(crate) mod tests {
                 .query_row("SELECT max(version) FROM schema_migrations", [], |r| r
                     .get::<_, i64>(0))
                 .unwrap(),
-            6
+            7
         );
         assert!(store
             .db

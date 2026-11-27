@@ -11,6 +11,7 @@ pub mod evidence;
 pub mod import;
 pub mod index_queue;
 pub mod indexing;
+pub mod knowledge;
 mod maintenance;
 pub mod search;
 pub mod store;

@@ -1,0 +1,237 @@
+use crate::boards::{exists, require_active_board, touch_board};
+use crate::store::Store;
+use crate::types::{now, CoreError, Result};
+use rusqlite::{params, Connection, Row};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use uuid::Uuid;
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Idea,
+    Plan,
+    Decision,
+    Task,
+    Question,
+    Note,
+}
+
+impl Kind {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Idea => "idea",
+            Self::Plan => "plan",
+            Self::Decision => "decision",
+            Self::Task => "task",
+            Self::Question => "question",
+            Self::Note => "note",
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct KnowledgeItem {
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+    pub body: String,
+    pub origin: String,
+    pub review_state: String,
+    pub task_state: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub due_at: Option<i64>,
+    pub superseded_by: Option<String>,
+    pub position: i64,
+}
+
+impl Store {
+    pub fn add_manual_item(
+        &mut self,
+        board: &str,
+        kind: Kind,
+        title: &str,
+        body: &str,
+    ) -> Result<String> {
+        let title = validate_item(title, body)?;
+        let tx = self.db.transaction()?;
+        require_active_board(&tx, board)?;
+        let timestamp = now();
+        let id = Uuid::new_v4().to_string();
+        tx.execute(
+            "INSERT INTO knowledge_items(id,kind,title,body,origin,review_state,task_state,created_at,updated_at)
+             VALUES(?1,?2,?3,?4,'manual','confirmed',?5,?6,?6)",
+            params![id, kind.key(), title, body, (kind == Kind::Task).then_some("open"), timestamp],
+        )?;
+        link_item(&tx, board, &id)?;
+        touch_board(&tx, board, timestamp)?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    pub fn edit_item(&mut self, board: &str, id: &str, title: &str, body: &str) -> Result<()> {
+        let title = validate_item(title, body)?;
+        let tx = self.db.transaction()?;
+        require_active_board(&tx, board)?;
+        let timestamp = now();
+        exists(tx.execute(
+            "UPDATE knowledge_items SET title=?3,body=?4,updated_at=?5 WHERE id=?2
+             AND EXISTS(SELECT 1 FROM board_items WHERE board_id=?1 AND item_id=?2)",
+            params![board, id, title, body, timestamp],
+        )?)?;
+        touch_item_boards(&tx, id, timestamp)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn remove_item_from_board(&mut self, board: &str, item: &str) -> Result<()> {
+        let tx = self.db.transaction()?;
+        require_active_board(&tx, board)?;
+        exists(tx.execute(
+            "DELETE FROM board_items WHERE board_id=?1 AND item_id=?2",
+            params![board, item],
+        )?)?;
+        tx.execute(
+            "DELETE FROM knowledge_items WHERE id=?1 AND NOT EXISTS(SELECT 1 FROM board_items WHERE item_id=?1)",
+            [item],
+        )?;
+        touch_board(&tx, board, now())?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn order_items(&mut self, board: &str, items: &[String]) -> Result<()> {
+        let tx = self.db.transaction()?;
+        require_active_board(&tx, board)?;
+        let count: usize = tx.query_row(
+            "SELECT count(*) FROM board_items WHERE board_id=?1",
+            [board],
+            |r| r.get(0),
+        )?;
+        if items.len() != count || items.iter().collect::<HashSet<_>>().len() != count {
+            return Err(CoreError::InvalidInput);
+        }
+        for (position, id) in items.iter().enumerate() {
+            exists(tx.execute(
+                "UPDATE board_items SET position=?3 WHERE board_id=?1 AND item_id=?2",
+                params![board, id, position],
+            )?)?;
+        }
+        touch_board(&tx, board, now())?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn board_items(&self, board: &str) -> Result<Vec<KnowledgeItem>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT k.id,k.kind,k.title,k.body,k.origin,k.review_state,k.task_state,k.created_at,
+                    k.updated_at,k.due_at,k.superseded_by,b.position
+             FROM board_items b JOIN knowledge_items k ON k.id=b.item_id
+             WHERE b.board_id=?1 ORDER BY b.position,k.id",
+        )?;
+        let rows = query
+            .query_map([board], item_from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+}
+
+pub(crate) fn validate_item<'a>(title: &'a str, body: &str) -> Result<&'a str> {
+    let title = title.trim();
+    if title.is_empty()
+        || title.len() > 512
+        || body.len() > 65_536
+        || title.contains('\0')
+        || body.contains('\0')
+    {
+        return Err(CoreError::InvalidInput);
+    }
+    Ok(title)
+}
+
+pub(crate) fn link_item(db: &Connection, board: &str, item: &str) -> Result<()> {
+    db.execute(
+        "INSERT INTO board_items(board_id,item_id,position)
+         VALUES(?1,?2,(SELECT COALESCE(max(position)+1,0) FROM board_items WHERE board_id=?1))
+         ON CONFLICT(board_id,item_id) DO NOTHING",
+        params![board, item],
+    )?;
+    Ok(())
+}
+
+fn touch_item_boards(db: &Connection, item: &str, timestamp: i64) -> Result<()> {
+    db.execute(
+        "UPDATE boards SET updated_at=?2 WHERE id IN (SELECT board_id FROM board_items WHERE item_id=?1)",
+        params![item,timestamp],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn item_from_row(row: &Row<'_>) -> rusqlite::Result<KnowledgeItem> {
+    Ok(KnowledgeItem {
+        id: row.get(0)?,
+        kind: row.get(1)?,
+        title: row.get(2)?,
+        body: row.get(3)?,
+        origin: row.get(4)?,
+        review_state: row.get(5)?,
+        task_state: row.get(6)?,
+        created_at: row.get(7)?,
+        updated_at: row.get(8)?,
+        due_at: row.get(9)?,
+        superseded_by: row.get(10)?,
+        position: row.get(11)?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::tests::TestDirectory;
+
+    #[test]
+    fn manual_card_kinds_edit_reorder_and_keep_shared_items() {
+        let dir = TestDirectory::new();
+        let mut store = Store::open(&dir.db()).unwrap();
+        let from = store.create_board("Source", "", "blue").unwrap();
+        let to = store.create_board("Target", "", "blue").unwrap();
+        let kinds = [
+            Kind::Idea,
+            Kind::Plan,
+            Kind::Decision,
+            Kind::Task,
+            Kind::Question,
+            Kind::Note,
+        ];
+        let mut ids = Vec::new();
+        for kind in kinds {
+            let id = store
+                .add_manual_item(&from, kind, kind.key(), "Old")
+                .unwrap();
+            store.edit_item(&from, &id, kind.key(), "New").unwrap();
+            ids.push(id);
+        }
+        ids.reverse();
+        store.order_items(&from, &ids).unwrap();
+        store.merge_boards(&from, &to, true).unwrap();
+        store.delete_board(&from).unwrap();
+        drop(store);
+        let store = Store::open(&dir.db()).unwrap();
+        let items = store.board_items(&to).unwrap();
+        assert_eq!(
+            items.iter().map(|item| &item.id).collect::<Vec<_>>(),
+            ids.iter().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            items
+                .iter()
+                .map(|item| item.kind.as_str())
+                .collect::<Vec<_>>(),
+            kinds.into_iter().rev().map(Kind::key).collect::<Vec<_>>()
+        );
+        assert!(items
+            .iter()
+            .all(|item| item.body == "New" && item.review_state == "confirmed"));
+    }
+}
