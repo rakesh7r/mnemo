@@ -44,6 +44,8 @@ struct SearchView: View {
     }
 
     let core: MnemoCore
+    let dataRevision: Int
+    let openImport: () -> Void
     @StateObject private var state = StateModel()
 
     @MainActor
@@ -92,10 +94,12 @@ struct SearchView: View {
             } else if state.searchError {
                 ContentUnavailableView("Search unavailable", systemImage: "exclamationmark.magnifyingglass")
             } else if state.hits.isEmpty {
-                ContentUnavailableView(
-                    state.query.text.isEmpty ? "No conversations yet" : "No matches",
-                    systemImage: "magnifyingglass"
-                )
+                ContentUnavailableView {
+                    Label(state.query.text.isEmpty ? "No conversations yet" : "No matches",
+                          systemImage: "magnifyingglass")
+                } actions: {
+                    Button("Import Conversations…", action: openImport)
+                }
             } else {
                 List(selection: $state.selected) {
                     ForEach(state.hits) { hit in
@@ -136,6 +140,10 @@ struct SearchView: View {
             try? await Task.sleep(for: .milliseconds(180))
             guard !Task.isCancelled else { return }
             await load(snapshot, append: false)
+        }
+        .onChange(of: dataRevision) {
+            let query = state.query
+            Task { await load(query, append: false) }
         }
         .onAppear { inputFocused = true }
         .sheet(item: $state.opened) { hit in

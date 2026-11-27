@@ -14,12 +14,19 @@ struct WorkspaceView: View {
             switch workspace.destination ?? .search {
             case .search:
                 if let core = workspace.core {
-                    SearchView(core: core)
+                    SearchView(core: core, dataRevision: workspace.searchRevision) {
+                        workspace.showsImport = true
+                    }
                 } else {
                     ProgressView("Opening local workspace…")
                 }
             case .settings:
                 settings
+            }
+        }
+        .sheet(isPresented: $workspace.showsImport) {
+            if let core = workspace.core {
+                ImportView(core: core) { workspace.searchRevision += 1 }
             }
         }
         .alert("Mnemo", isPresented: Binding(get: { workspace.error != nil }, set: {
@@ -42,8 +49,10 @@ struct WorkspaceView: View {
                 Text("Mnemo stores conversations and search indexes on this Mac. Capture starts paused and requires you to choose a source. Native capture requires Accessibility permission. Automatic capture is limited to verified layouts and explicitly selected sessions.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                if workspace.core != nil {
+                if let core = workspace.core {
                     captureSettings
+                    DiagnosticsView(core: core)
+                    Button("Import Conversations…") { workspace.showsImport = true }
                 } else if workspace.error == nil {
                     ProgressView("Opening local workspace…")
                 }

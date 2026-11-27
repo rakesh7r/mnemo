@@ -142,6 +142,34 @@ impl MnemoCore {
             .call(move |store, _| store.delete_conversation(&id))
     }
 
+    pub fn diagnostics(&self) -> Result<String> {
+        self.worker.call(|store, model| {
+            let counts = store.db.query_row(
+                "SELECT (SELECT count(*) FROM conversations),
+                        (SELECT count(*) FROM messages),
+                        (SELECT count(*) FROM chunks),
+                        (SELECT count(*) FROM chunk_vectors),
+                        (SELECT count(*) FROM index_jobs WHERE state IN ('pending', 'running')),
+                        (SELECT count(*) FROM index_jobs WHERE state = 'waiting_model'),
+                        (SELECT count(*) FROM index_jobs WHERE state = 'failed')",
+                [],
+                |row| {
+                    Ok(Diagnostics {
+                        conversations: row.get(0)?,
+                        messages: row.get(1)?,
+                        chunks: row.get(2)?,
+                        vectors: row.get(3)?,
+                        keyword_jobs: row.get(4)?,
+                        embedding_jobs: row.get(5)?,
+                        failed_jobs: row.get(6)?,
+                        model_loaded: model.is_some(),
+                    })
+                },
+            )?;
+            json(&counts)
+        })
+    }
+
     pub fn configure_local_embedding(&self, assets: String, runtime: String) -> Result<()> {
         self.worker.call(move |_, model| {
             *model = Some(EmbeddingModel::open(
@@ -157,6 +185,18 @@ impl MnemoCore {
 struct SearchResponse {
     mode: &'static str,
     results: Vec<crate::search::SearchResult>,
+}
+
+#[derive(Serialize)]
+struct Diagnostics {
+    conversations: u64,
+    messages: u64,
+    chunks: u64,
+    vectors: u64,
+    keyword_jobs: u64,
+    embedding_jobs: u64,
+    failed_jobs: u64,
+    model_loaded: bool,
 }
 
 fn json(value: &impl Serialize) -> Result<String> {

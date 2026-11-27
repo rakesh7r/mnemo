@@ -16,6 +16,11 @@ struct MnemoApp: App {
 
         MenuBarExtra {
             Button("Search") { showWorkspace(.search) }
+            Button("Import Conversations…") {
+                showWorkspace(.search)
+                workspace.showsImport = true
+            }
+            .disabled(workspace.core == nil)
             Button("Capture Settings") { showWorkspace(.settings) }
             Button(workspace.consent.paused ? "Resume Capture" : "Pause Capture") {
                 Task { await workspace.setPaused(!workspace.consent.paused) }

@@ -18,6 +18,8 @@ final class Workspace: ObservableObject {
     @Published private(set) var consent = CapturePolicy()
     @Published private(set) var captureBusy = false
     @Published var error: String?
+    @Published var showsImport = false
+    @Published var searchRevision = 0
     @Published var destination: WorkspaceDestination? = .search
     @Published private(set) var permission = AXDiscovery.system.trusted()
 
@@ -113,8 +115,17 @@ final class Workspace: ObservableObject {
                 let unsafe = ConversationDetail.Source(id: "fixture", title: "Fixture", provider: "chatgpt",
                     source_url: "https://chatgpt.com.evil.test/c/local-fixture", created_at: nil, captured_at: 0)
                 guard safe.link != nil, unsafe.link == nil else { throw CocoaError(.fileReadUnknown) }
+                guard let path = ProcessInfo.processInfo.environment["MNEMO_SMOKE_IMPORT"] else {
+                    throw CocoaError(.fileNoSuchFile)
+                }
+                let preview = try Self.decode(ImportPreview.self, core.previewImport(path: path))
+                let imported = try core.importConversations(path: path, fingerprint: preview.fingerprint)
+                let diagnostics = try Self.decode(Diagnostics.self, core.diagnostics())
+                guard preview.messages == 2, preview.skipped == 1, imported == 1,
+                      diagnostics.conversations == 2, diagnostics.messages == 3, !diagnostics.model_loaded
+                else { throw CocoaError(.fileReadUnknown) }
             }
-            print("App launch, temporary search data, filters, capture settings and quit: passed")
+            print("App launch, capture settings, search, detail, import, diagnostics and quit: passed")
             fflush(stdout)
             NSApplication.shared.terminate(nil)
         } catch {
