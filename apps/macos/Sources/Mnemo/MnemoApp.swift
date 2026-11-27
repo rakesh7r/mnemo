@@ -19,9 +19,19 @@ struct MnemoApp: App {
                 }
         }
         .defaultSize(width: 1020, height: 680)
+        .commands {
+            CommandMenu("Workspace") {
+                Button("Search") { showWorkspace(.search) }.keyboardShortcut("1")
+                Button("Boards") { showWorkspace(.boards) }.keyboardShortcut("2")
+                Button("Rediscover") { showWorkspace(.rediscover) }.keyboardShortcut("3")
+                Button("Settings") { showWorkspace(.settings) }.keyboardShortcut(",")
+            }
+        }
 
         MenuBarExtra {
             Button("Search") { showWorkspace(.search) }
+            Button("Boards") { showWorkspace(.boards) }
+            Button("Rediscover") { showWorkspace(.rediscover) }
             Button("Import Conversations…") {
                 showWorkspace(.search)
                 workspace.showsImport = true

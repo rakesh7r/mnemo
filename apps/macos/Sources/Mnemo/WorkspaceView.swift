@@ -7,6 +7,8 @@ struct WorkspaceView: View {
         NavigationSplitView {
             List(selection: $workspace.destination) {
                 Label("Search", systemImage: "magnifyingglass").tag(WorkspaceDestination.search)
+                Label("Boards", systemImage: "rectangle.grid.1x2").tag(WorkspaceDestination.boards)
+                Label("Rediscover", systemImage: "clock.arrow.circlepath").tag(WorkspaceDestination.rediscover)
                 Label("Settings", systemImage: "gearshape").tag(WorkspaceDestination.settings)
             }
             .navigationSplitViewColumnWidth(min: 170, ideal: 205)
@@ -20,6 +22,12 @@ struct WorkspaceView: View {
                 } else {
                     ProgressView("Opening local workspace…")
                 }
+            case .boards:
+                if let core = workspace.core { BoardsView(core: core, workspace: workspace) }
+                else { ProgressView("Opening local workspace…") }
+            case .rediscover:
+                if let core = workspace.core { RediscoverView(core: core, workspace: workspace) }
+                else { ProgressView("Opening local workspace…") }
             case .settings:
                 settings
             }

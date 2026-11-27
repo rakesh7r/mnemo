@@ -74,7 +74,7 @@ PARTIAL indicates that an acceptance criterion remains unverified or incomplete.
 | T62 | Rediscover dormant items | Fixed-clock tests at 13/14/15 days; archived items excluded | PASS | `cargo test --locked --manifest-path core/Cargo.toml dormant_cutoff` passed at 13, 14 and 15 days, using latest board/item activity and excluding archived boards. |
 | T63 | Rediscover tasks and related chats | Only confirmed open tasks; similarity threshold and exclusion tests pass | PASS | `cargo test --locked --manifest-path core/Cargo.toml rediscover_only_open` passed. Only confirmed open work, related fixture matches, and both pinned and already linked source exclusions verified. |
 | T64 | Snooze and dismiss | Suppression persists; snooze expires using fixed clock; restore works | PASS | `cargo test --locked --manifest-path core/Cargo.toml snooze_expires` passed. Snooze boundary, restart, dismissal and restoration verified. Suppression applies before result limits. |
-| T65 | Workspace sidebar and navigation | Search, Boards, Rediscover, Settings reachable by keyboard | PENDING | — |
+| T65 | Workspace sidebar and navigation | Search, Boards, Rediscover, Settings reachable by keyboard | PARTIAL | `CARGO_HOME="$PWD/.cargo-cache" scripts/smoke-app.sh` passed. Native sidebar, menu bar routes and command shortcuts compile. Swift smoke verifies persisted board creation/list and Rediscover data. Interactive keyboard routing remains unrun. |
 | T66 | Boards list and detail UI | Create/pin/merge/archive and all tabs use real core data | PENDING | — |
 | T67 | Knowledge review and tasks UI | Confirm/reject/edit/source navigation and task status work | PENDING | — |
 | T68 | Rediscover UI | Open/pin/snooze/dismiss update persisted state; empty states work | PENDING | — |

@@ -26,6 +26,7 @@ pub mod suggestions;
 pub mod timeline;
 pub mod types;
 pub mod vectors;
+mod workspace_api;
 
 uniffi::setup_scaffolding!();
 

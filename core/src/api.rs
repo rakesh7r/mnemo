@@ -11,7 +11,7 @@ use std::sync::{
 
 #[derive(uniffi::Object)]
 pub struct MnemoCore {
-    worker: IndexWorker,
+    pub(crate) worker: IndexWorker,
     import_cancel: Mutex<Option<Arc<AtomicBool>>>,
 }
 
@@ -254,7 +254,7 @@ struct Diagnostics {
     model_loaded: bool,
 }
 
-fn json(value: &impl Serialize) -> Result<String> {
+pub(crate) fn json(value: &impl Serialize) -> Result<String> {
     serde_json::to_string(value).map_err(|_| CoreError::Storage)
 }
 

@@ -9,6 +9,8 @@ struct CapturePolicy: Decodable {
 
 enum WorkspaceDestination: String, Hashable {
     case search = "Search"
+    case boards = "Boards"
+    case rediscover = "Rediscover"
     case settings = "Settings"
 }
 
@@ -21,6 +23,7 @@ final class Workspace: ObservableObject {
     @Published private(set) var consent = CapturePolicy()
     @Published private(set) var captureBusy = false
     @Published var error: String?
+    @Published var boardID: String?
     @Published var showsImport = false
     @Published var searchRevision = 0
     @Published var destination: WorkspaceDestination? = .search
@@ -161,6 +164,18 @@ final class Workspace: ObservableObject {
                       cleared.messages == 0, cleared.vectors == 0, cleared.embedding_jobs == 0
                 else { throw CocoaError(.fileReadUnknown) }
             }
+            let board = try await workspaceAction(core, [
+                "action": "create", "title": "Synthetic roadmap", "description": "", "color": "blue",
+            ])
+            let library = try await Self.background {
+                try Self.decode(BoardLibrary.self, core.boardLibrary(archived: false))
+            }
+            let rediscovery = try await Self.background {
+                try Self.decode(RediscoveryResponse.self, core.rediscover())
+            }
+            guard board != nil, library.boards.first?.id == board, rediscovery.items.tasks.isEmpty else {
+                throw CocoaError(.fileReadUnknown)
+            }
             let suite = "com.localmemory.mnemo.smoke.\(UUID().uuidString)"
             guard let preferences = UserDefaults(suiteName: suite) else { throw CocoaError(.fileReadUnknown) }
             defer { preferences.removePersistentDomain(forName: suite) }
@@ -172,7 +187,7 @@ final class Workspace: ObservableObject {
             guard LauncherSettings(defaults: preferences).shortcut == .disabled else {
                 throw CocoaError(.fileReadUnknown)
             }
-            print("App launch, capture settings, search, detail, import, diagnostics, deletion and quit: passed")
+            print("App launch, capture settings, search, detail, import, diagnostics, deletion, boards, Rediscover and quit: passed")
             fflush(stdout)
             NSApplication.shared.terminate(nil)
         } catch {
