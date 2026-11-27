@@ -10,7 +10,12 @@ struct MnemoApp: App {
         Window("Mnemo", id: "workspace") {
             WorkspaceView(workspace: workspace)
                 .frame(minWidth: 760, minHeight: 480)
-                .task { await workspace.start() }
+                .task {
+                    if !ProcessInfo.processInfo.arguments.contains("--smoke-launch") {
+                        workspace.launcher.start { showWorkspace(.search) }
+                    }
+                    await workspace.start()
+                }
         }
         .defaultSize(width: 1020, height: 680)
 

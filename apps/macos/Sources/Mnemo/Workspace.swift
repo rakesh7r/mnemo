@@ -14,6 +14,7 @@ enum WorkspaceDestination: String, Hashable {
 
 @MainActor
 final class Workspace: ObservableObject {
+    let launcher = LauncherSettings()
     @Published private(set) var core: MnemoCore?
     @Published private(set) var consent = CapturePolicy()
     @Published private(set) var captureBusy = false
@@ -141,6 +142,17 @@ final class Workspace: ObservableObject {
                 guard reset.paused, reset.sources.isEmpty, cleared.conversations == 0,
                       cleared.messages == 0, cleared.vectors == 0, cleared.embedding_jobs == 0
                 else { throw CocoaError(.fileReadUnknown) }
+            }
+            let suite = "com.localmemory.mnemo.smoke.\(UUID().uuidString)"
+            guard let preferences = UserDefaults(suiteName: suite) else { throw CocoaError(.fileReadUnknown) }
+            defer { preferences.removePersistentDomain(forName: suite) }
+            let launcher = LauncherSettings(defaults: preferences)
+            guard launcher.shortcut == .optionSpace, !launcher.loginEnabled else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            launcher.select(.disabled)
+            guard LauncherSettings(defaults: preferences).shortcut == .disabled else {
+                throw CocoaError(.fileReadUnknown)
             }
             print("App launch, capture settings, search, detail, import, diagnostics, deletion and quit: passed")
             fflush(stdout)
