@@ -1,4 +1,5 @@
 use crate::boards::{exists, require_active_board, touch_board};
+use crate::evidence::{item_sources, link_source, EvidenceSpan, ResolvedEvidence};
 use crate::store::Store;
 use crate::types::{now, CoreError, Result};
 use rusqlite::{params, Connection, Row};
@@ -179,6 +180,21 @@ impl Store {
         Ok(rows)
     }
 
+    pub fn add_item_source(&mut self, board: &str, item: &str, span: &EvidenceSpan) -> Result<()> {
+        let tx = self.db.transaction()?;
+        require_active_board(&tx, board)?;
+        require_item(&tx, board, item)?;
+        link_source(&tx, item, span)?;
+        touch_item_boards(&tx, item, now())?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn board_item_sources(&self, board: &str, item: &str) -> Result<Vec<ResolvedEvidence>> {
+        require_item(&self.db, board, item)?;
+        item_sources(&self.db, item)
+    }
+
     pub fn board_items(&self, board: &str) -> Result<Vec<KnowledgeItem>> {
         let mut query = self.db.prepare_cached(
             "SELECT k.id,k.kind,k.title,k.body,k.origin,k.review_state,k.task_state,k.created_at,
@@ -191,6 +207,18 @@ impl Store {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     }
+}
+
+pub(crate) fn require_item(db: &Connection, board: &str, item: &str) -> Result<()> {
+    let present: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM board_items WHERE board_id=?1 AND item_id=?2)",
+        params![board, item],
+        |row| row.get(0),
+    )?;
+    if !present {
+        return Err(CoreError::NotFound);
+    }
+    Ok(())
 }
 
 pub(crate) fn validate_item<'a>(title: &'a str, body: &str) -> Result<&'a str> {
@@ -318,5 +346,38 @@ mod tests {
         let tasks = store.board_tasks(&board, false).unwrap();
         assert_eq!(tasks[0].task_state.as_deref(), Some("done"));
         assert_eq!(tasks[0].due_at, Some(1234));
+    }
+
+    #[test]
+    fn evidence_rejects_unknown_ids_stale_revisions_and_bad_ranges() {
+        use crate::conversations::tests::turn;
+        use crate::types::Provider;
+        let mut store = Store::memory().unwrap();
+        let board = store.create_board("Test", "", "blue").unwrap();
+        let item = store
+            .add_manual_item(&board, Kind::Decision, "Record", "")
+            .unwrap();
+        let chat = store
+            .create_conversation(Provider::Claude, "Fixture", &[turn("a🧪b")])
+            .unwrap();
+        let message = store.conversation(&chat).unwrap().messages.remove(0);
+        let mut span = EvidenceSpan {
+            message_id: "unknown".into(),
+            revision: 1,
+            start_offset: 1,
+            end_offset: 2,
+        };
+        assert!(store.add_item_source(&board, &item, &span).is_err());
+        span.message_id = message.id.clone();
+        span.revision = 2;
+        assert!(store.add_item_source(&board, &item, &span).is_err());
+        span.revision = 1;
+        span.end_offset = 8;
+        assert!(store.add_item_source(&board, &item, &span).is_err());
+        span.end_offset = 2;
+        store.add_item_source(&board, &item, &span).unwrap();
+        let evidence = store.board_item_sources(&board, &item).unwrap();
+        assert_eq!(evidence[0].quote.as_deref(), Some("🧪"));
+        assert_eq!(evidence[0].conversation_id, chat);
     }
 }
