@@ -62,7 +62,7 @@ PARTIAL indicates that an acceptance criterion remains unverified or incomplete.
 | T50 | Source evidence validation | Invalid IDs, revisions and spans rejected | PASS | `cargo test --locked --manifest-path core/Cargo.toml evidence_rejects_unknown` passed. Unknown IDs, incorrect revisions and invalid spans rejected; Unicode source resolves to the exact quote. |
 | T51 | Board-scoped hybrid search | Results never leak from another board; manual notes searchable | PASS | `cargo test --locked --manifest-path core/Cargo.toml board_scoped_search` passed. Board boundaries apply before ranking; notes and pinned excerpts remain scoped, and pins do not reveal neighboring text. |
 | T52 | Conversation centroid generation | Deterministic normalized vectors; no mixed model dimensions | PASS | `cargo test --locked --manifest-path core/Cargo.toml centroid_normalizes` passed. Known vectors verify deterministic normalization and exclusion of another model ID. |
-| T53 | Cluster suggestions | Labeled fixture with three related chats yields suggestion; unrelated fixture excluded | PENDING | — |
+| T53 | Cluster suggestions | Labeled fixture with three related chats yields suggestion; unrelated fixture excluded | PASS | `cargo test --locked --manifest-path core/Cargo.toml greedy_clusters` passed for three related labeled conversations, one unrelated conversation and invalid thresholds. |
 | T54 | Suggestion review and suppression | Accept creates board once; dismiss persists; near-duplicate suppressed | PENDING | — |
 | T55 | Provider abstraction and Disabled mode | Missing provider handled; no generation or network when disabled; manual workspace works | PENDING | — |
 | T56 | Extraction job worker | Cancel/restart/revision race tests pass | PENDING | — |
