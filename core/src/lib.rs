@@ -22,6 +22,7 @@ pub mod knowledge;
 mod maintenance;
 pub mod ollama;
 pub mod overview;
+pub mod payload;
 pub mod rediscover;
 pub mod search;
 pub mod store;
