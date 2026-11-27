@@ -376,3 +376,84 @@ mod review_tests {
         assert_eq!(items[0].review_state, "rejected");
     }
 }
+
+#[cfg(test)]
+mod removal_tests {
+    use super::tests::Fixture;
+    use super::*;
+    use crate::{conversations::tests::turn, knowledge::Kind, types::Provider};
+    use serde_json::json;
+
+    #[test]
+    fn source_removal_erases_extracted_text_and_discards_claimed_work() {
+        let mut store = Store::memory().unwrap();
+        let board = store.create_board("Fixture", "", "blue").unwrap();
+        let chat = store
+            .create_conversation(Provider::Claude, "Source", &[turn("I will finish it.")])
+            .unwrap();
+        let message = store.conversation(&chat).unwrap().messages.remove(0).id;
+        store.set_board_membership(&board, &chat, true).unwrap();
+        store.set_capture_paused(false).unwrap();
+        let fixture = Fixture(
+            json!({"items":[{"kind":"task","title":"Synthesized title","body":"Derived text",
+            "intent":"user_commitment","evidence":[{"message_id":message,"revision":1,"quote":"I will finish it."}]}]}),
+        );
+        store
+            .enqueue_extraction(&board, &message, "fixture")
+            .unwrap();
+        store
+            .run_board_extraction(&fixture, &AtomicBool::new(false))
+            .unwrap();
+        let item = store.board_items(&board).unwrap().remove(0);
+        store.review_item(&board, &item.id, true).unwrap();
+        assert_eq!(
+            store
+                .search_board(&board, "Synthesized", None)
+                .unwrap()
+                .notes
+                .len(),
+            1
+        );
+        store
+            .edit_item(&board, &item.id, "My edited card", "Corrected derivative")
+            .unwrap();
+        store
+            .add_manual_item(&board, Kind::Note, "Independent note", "Retain this")
+            .unwrap();
+        store.edit_message(&message, &turn("Edited")).unwrap();
+        assert!(store
+            .search_board(&board, "edited card", None)
+            .unwrap()
+            .notes
+            .is_empty());
+        assert_eq!(store.board_items(&board).unwrap()[0].review_state, "stale");
+        store
+            .enqueue_extraction(&board, &message, "fixture")
+            .unwrap();
+        let old = store.claim_extraction(&fixture, now()).unwrap().unwrap();
+        store.delete_conversation(&chat).unwrap();
+        assert!(matches!(
+            store.finish_extraction(&old, &AtomicBool::new(false), |_| panic!("stale commit")),
+            Err(CoreError::NotFound)
+        ));
+        assert_eq!(
+            store.board_items(&board).unwrap()[0].title,
+            "Independent note"
+        );
+        for table in [
+            "knowledge_sources",
+            "extraction_jobs",
+            "board_conversations",
+            "board_pins",
+        ] {
+            assert_eq!(
+                store
+                    .db
+                    .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
+                        .get::<_, i64>(0))
+                    .unwrap(),
+                0
+            );
+        }
+    }
+}
