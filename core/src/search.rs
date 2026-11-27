@@ -89,6 +89,7 @@ impl Store {
                  WHERE (?1 IS NULL OR c.provider = ?1)
                    AND (?2 IS NULL OR COALESCE(c.created_at, c.captured_at) >= ?2)
                    AND (?3 IS NULL OR COALESCE(c.created_at, c.captured_at) < ?3)
+                   AND (?6 IS NULL OR EXISTS(SELECT 1 FROM board_conversations WHERE board_id=?6 AND conversation_id=c.id))
                  ORDER BY c.updated_at DESC, c.id LIMIT ?4 OFFSET ?5",
             )?;
             let rows = query
@@ -98,7 +99,8 @@ impl Store {
                         filter.from,
                         filter.before,
                         limit.clamp(1, 100),
-                        offset
+                        offset,
+                        filter.board
                     ],
                     read_result,
                 )?
@@ -106,13 +108,7 @@ impl Store {
             return Ok(rows);
         }
 
-        let terms: Vec<_> = input
-            .split(|ch: char| !ch.is_alphanumeric())
-            .filter(|term| !term.is_empty())
-            .take(32)
-            .map(|term| format!("\"{term}\""))
-            .collect();
-        let expression = terms.join(" AND ");
+        let expression = fts_expression(&input);
         let literal = input
             .chars()
             .any(|ch| !ch.is_alphanumeric() && !ch.is_whitespace());
@@ -185,6 +181,7 @@ impl Store {
              WHERE (?2 IS NULL OR c.provider = ?2)
                AND (?3 IS NULL OR COALESCE(c.created_at, c.captured_at) >= ?3)
                AND (?4 IS NULL OR COALESCE(c.created_at, c.captured_at) < ?4)
+               AND (?5 IS NULL OR EXISTS(SELECT 1 FROM board_conversations WHERE board_id=?5 AND conversation_id=c.id))
              ORDER BY scored.score, ch.rowid LIMIT 50"
         );
         let mut query = self.db.prepare_cached(&sql)?;
@@ -194,7 +191,8 @@ impl Store {
                     needle,
                     filter.provider.map(Provider::key),
                     filter.from,
-                    filter.before
+                    filter.before,
+                    filter.board
                 ],
                 |row| row.get(0),
             )?
@@ -208,6 +206,17 @@ pub struct SearchFilter {
     pub provider: Option<Provider>,
     pub from: Option<i64>,
     pub before: Option<i64>,
+    pub board: Option<String>,
+}
+
+pub(crate) fn fts_expression(input: &str) -> String {
+    let terms: Vec<_> = input
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter(|term| !term.is_empty())
+        .take(32)
+        .map(|term| format!("\"{term}\""))
+        .collect();
+    terms.join(" AND ")
 }
 
 fn read_result(row: &rusqlite::Row<'_>) -> rusqlite::Result<SearchResult> {
@@ -331,6 +340,7 @@ mod tests {
             provider: Some(Provider::Claude),
             from: Some(54),
             before: Some(55),
+            board: None,
         };
         for query in ["compiler", "semantic-only", ""] {
             let hits = store.search(query, Some(&vector), &filter, 0, 20).unwrap();

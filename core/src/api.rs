@@ -125,6 +125,7 @@ impl MnemoCore {
                 provider,
                 from,
                 before,
+                board: None,
             };
             let results = store.search(&text, vector.as_deref(), &filter, offset, 20)?;
             json(&SearchResponse {
