@@ -15,3 +15,9 @@ Reviewed November 27, 2026 UTC. Installed versions are inventory only. No login,
 - Ollama local setup and cloud disablement. [Ollama local FAQ](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features).
 
 Production code must not invoke login automatically, read CLI credential files, reuse cookies, automatically purchase credits, or use an unrelated billing route. A user-selected transcript can be read without granting permission to send it back to its origin provider or anywhere else.
+
+## Live extraction evaluation
+
+The read-only Ollama version probe at `127.0.0.1:11434/api/version` returned connection refused on the test Mac. No daemon was started, no model was pulled, and no prompt or credential was sent. Codex and Claude Code generation remained blocked. There are no live precision, recall, latency, or usage results.
+
+For a future authorized run, use the 20 synthetic windows in `fixtures/extraction-windows.json` with a user-selected local model. Record the exact runtime and model, the number of validated citations, precision and recall per card kind, unsupported claims, p50/p95 latency, and reported token usage. Run the synthetic contract and citation tests independently so fixture validation remains separate from live model behavior.
