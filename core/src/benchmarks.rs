@@ -80,3 +80,100 @@ fn benchmark_10k() {
         );
     }
 }
+
+#[test]
+#[ignore = "run through scripts/benchmark.sh workspace"]
+fn benchmark_workspace() {
+    use crate::{
+        knowledge::Kind,
+        rediscover::{DAY_MS, DORMANT_DAYS},
+        types::now,
+    };
+    let directory = TestDirectory::new();
+    let mut store = Store::open(&directory.db()).unwrap();
+    let mut boards = Vec::new();
+    for index in 0..100 {
+        let board = store
+            .create_board(&format!("Board {index}"), "Benchmark fixture", "blue")
+            .unwrap();
+        store
+            .add_manual_item(&board, Kind::Plan, "Long-term plan", "Synthetic content")
+            .unwrap();
+        store
+            .add_manual_item(&board, Kind::Task, "Follow-up", "Synthetic content")
+            .unwrap();
+        for chat in 0..10 {
+            let id = store
+                .create_conversation(
+                    Provider::Chatgpt,
+                    &format!("Conversation {index}-{chat}"),
+                    &vec![turn("Synthetic shared roadmap and keyword sample"); 10],
+                )
+                .unwrap();
+            store.set_board_membership(&board, &id, true).unwrap();
+        }
+        boards.push(board);
+    }
+    // Populate the same SQLite schema in bulk to keep fixture setup separate from the timed queries.
+    store
+        .db
+        .execute_batch(
+            "BEGIN;
+         INSERT INTO chunks(message_id,revision,chunk_index,start_offset,end_offset,text,model_id)
+           SELECT id,revision,0,0,length(content),content,'keyword' FROM messages;
+         INSERT INTO chunk_fts(rowid,text,title)
+           SELECT ch.rowid,ch.text,c.title FROM chunks ch JOIN messages m ON m.id=ch.message_id
+             JOIN conversations c ON c.id=m.conversation_id;
+         UPDATE index_jobs SET state='waiting_model';
+         COMMIT;",
+        )
+        .unwrap();
+    assert_eq!(
+        store
+            .db
+            .query_row("SELECT count(*) FROM chunks", [], |r| r.get::<_, u64>(0))
+            .unwrap(),
+        10_000
+    );
+    let clock = now() + 15 * DAY_MS;
+    let mut list = Vec::new();
+    let mut detail = Vec::new();
+    let mut rediscover = Vec::new();
+    for run in 0..110 {
+        let id = &boards[run % boards.len()];
+        let start = Instant::now();
+        assert_eq!(store.list_boards(false).unwrap().len(), 100);
+        let list_elapsed = start.elapsed();
+        let start = Instant::now();
+        assert_eq!(store.board_overview(id).unwrap().conversation_count, 10);
+        assert_eq!(store.board_conversations(id).unwrap().len(), 10);
+        assert_eq!(store.board_items(id).unwrap().len(), 2);
+        assert_eq!(store.board_tasks(id, false).unwrap().len(), 1);
+        assert_eq!(store.board_timeline(id, None).unwrap().len(), 22);
+        assert!(store.board_pins(id).unwrap().is_empty());
+        let detail_elapsed = start.elapsed();
+        let start = Instant::now();
+        let items = store.rediscovery(clock, DORMANT_DAYS).unwrap();
+        assert_eq!(items.dormant.len(), 10);
+        assert_eq!(items.tasks.len(), 10);
+        let rediscovery_elapsed = start.elapsed();
+        if run >= 10 {
+            list.push(list_elapsed);
+            detail.push(detail_elapsed);
+            rediscover.push(rediscovery_elapsed);
+        }
+    }
+    for (name, mut samples) in [
+        ("Board list", list),
+        ("Board detail", detail),
+        ("Rediscover keyword mode", rediscover),
+    ] {
+        samples.sort();
+        println!(
+            "{name}: samples {}, p50 {:.3} ms, p95 {:.3} ms",
+            samples.len(),
+            samples[49].as_secs_f64() * 1000.0,
+            samples[94].as_secs_f64() * 1000.0
+        );
+    }
+}

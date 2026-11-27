@@ -2,7 +2,9 @@
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 case "${1:-core}" in
-  core)
+  core|workspace)
+    test_name=benchmark_10k
+    if [[ "${1:-core}" == workspace ]]; then test_name=benchmark_workspace; fi
     export MACOSX_DEPLOYMENT_TARGET=14.0
     /usr/sbin/sysctl -n machdep.cpu.brand_string hw.memsize
     /usr/bin/sw_vers -productVersion
@@ -15,7 +17,7 @@ for row in sys.stdin:
     if entry.get("executable") and entry.get("profile", {}).get("test"):
         print(entry["executable"])'
     )"
-    /usr/bin/time -l "$executable" benchmark_10k --ignored --nocapture
+    /usr/bin/time -l "$executable" "$test_name" --ignored --nocapture
     ;;
   idle)
     "$root/scripts/build.sh"
@@ -30,5 +32,5 @@ for row in sys.stdin:
     MNEMO_SMOKE_DB="$directory/test.sqlite" /usr/bin/time -l \
       "$root/apps/macos/.build/mnemo-$profile/Mnemo" --benchmark-idle
     ;;
-  *) printf '%s\n' "Usage: $0 [core|idle]" >&2; exit 2 ;;
+  *) printf '%s\n' "Usage: $0 [core|workspace|idle]" >&2; exit 2 ;;
 esac

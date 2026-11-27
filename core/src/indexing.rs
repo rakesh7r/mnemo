@@ -43,6 +43,7 @@ impl IndexWorker {
                 };
                 let _ = ready_sender.send(Ok(()));
                 let mut model = None;
+                let mut refresh_suggestions_at = None;
                 while !stop.load(Ordering::Acquire) {
                     let work = match receiver.try_recv() {
                         Ok(work) => Some(work),
@@ -60,16 +61,25 @@ impl IndexWorker {
                     }
                     if let Some(model) = &model {
                         if let Ok(Some(job)) = store.claim_embedding_job(now()) {
-                            if index_embedding(&mut store, &job, &model.tokenizer, &stop, |batch| {
-                                model.embed(batch)
-                            })
-                            .is_err()
-                                && !stop.load(Ordering::Acquire)
-                            {
+                            let result = index_embedding(
+                                &mut store,
+                                &job,
+                                &model.tokenizer,
+                                &stop,
+                                |batch| model.embed(batch),
+                            );
+                            if result.is_ok() {
+                                refresh_suggestions_at = Some(now().saturating_add(2_000));
+                            } else if !stop.load(Ordering::Acquire) {
                                 let _ = store.retry_index_job(&job, now());
                             }
                             continue;
                         }
+                    }
+                    if refresh_suggestions_at.is_some_and(|time| time <= now()) {
+                        refresh_suggestions_at = None;
+                        let _ =
+                            store.refresh_board_suggestions(crate::suggestions::BOARD_SIMILARITY);
                     }
                     match receiver.recv_timeout(Duration::from_millis(250)) {
                         Ok(work) => work(&mut store, &mut model),
