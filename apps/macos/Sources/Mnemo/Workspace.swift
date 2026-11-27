@@ -23,6 +23,7 @@ final class Workspace: ObservableObject {
     @Published private(set) var consent = CapturePolicy()
     @Published private(set) var captureBusy = false
     @Published var error: String?
+    @Published var cliWatcher: CliWatcher?
     @Published var boardID: String?
     @Published var showsImport = false
     @Published var searchRevision = 0
@@ -58,6 +59,7 @@ final class Workspace: ObservableObject {
     }
 
     func setPaused(_ paused: Bool) async {
+        if paused { cliWatcher?.stop(); cliWatcher = nil }
         await updatePolicy { try $0.setCapturePaused(paused: paused) }
     }
 
@@ -66,6 +68,8 @@ final class Workspace: ObservableObject {
     }
 
     func deleteAll() async throws {
+        cliWatcher?.stop()
+        cliWatcher = nil
         guard let core, !captureBusy else { return }
         captureBusy = true
         defer { captureBusy = false }
@@ -221,6 +225,23 @@ final class Workspace: ObservableObject {
             guard hidden.items.tasks.isEmpty, hidden.suppressed.first?.fingerprint == open.fingerprint
             else { throw CocoaError(.fileReadUnknown) }
             _ = try await workspaceAction(core, ["action": "restore", "fingerprint": open.fingerprint])
+            guard let importedFixture = ProcessInfo.processInfo.environment["MNEMO_SMOKE_IMPORT"] else {
+                throw CocoaError(.fileNoSuchFile)
+            }
+            let cli = URL(fileURLWithPath: importedFixture).deletingLastPathComponent()
+                .appendingPathComponent("codex-synthetic.jsonl").path
+            try await Self.background {
+                let settings = try Self.decode(IntelligencePreferences.self, core.intelligenceSettings())
+                guard settings.provider == "disabled", settings.daily_limit == 10 else { throw CocoaError(.fileReadUnknown) }
+                let preview = try Self.decode(CLISettingsView.Preview.self,
+                                              core.cliPreview(path: cli, kind: "codex_cli", projectMetadata: false))
+                let id = try core.cliImport(path: cli, kind: "codex_cli", projectMetadata: false,
+                                            fingerprint: preview.fingerprint)
+                let page = try Self.decode(SearchPage.self, core.searchBySource(text: "", provider: nil,
+                                            source: "codex_cli", from: nil, before: nil, offset: 0))
+                guard preview.summary.messages == 2, page.results.first?.conversation_id == id
+                else { throw CocoaError(.fileReadUnknown) }
+            }
             let suite = "com.localmemory.mnemo.smoke.\(UUID().uuidString)"
             guard let preferences = UserDefaults(suiteName: suite) else { throw CocoaError(.fileReadUnknown) }
             defer { preferences.removePersistentDomain(forName: suite) }
@@ -245,3 +266,4 @@ final class Workspace: ObservableObject {
 // Every exported call retains the Rust object. The Rust worker serializes database access.
 extension MnemoCore: @unchecked Sendable {}
 extension BrowserServer: @unchecked Sendable {}
+extension CliWatcher: @unchecked Sendable {}

@@ -10,7 +10,11 @@ struct SearchHit: Decodable, Identifiable, Hashable {
     let snippet: String
 
     var id: String { message_id }
-    var providerLabel: String { NativeProvider(rawValue: provider)?.label ?? "Unknown" }
+    var providerLabel: String {
+        if source_kind == "codex_cli" { return "Codex CLI" }
+        if source_kind == "claude_code_cli" { return "Claude Code" }
+        return NativeProvider(rawValue: provider)?.label ?? "Unknown"
+    }
     var timestamp: Date { Date(timeIntervalSince1970: Double(date) / 1_000) }
 }
 
@@ -40,6 +44,7 @@ struct SearchView: View {
     struct Query: Hashable {
         var text = ""
         var provider = ""
+        var source = ""
         var date = DateRange.all
     }
 
@@ -81,6 +86,11 @@ struct SearchView: View {
                         Text(provider.label).tag(provider.rawValue)
                     }
                     Text("Unknown").tag("unknown")
+                }
+                Picker("Source", selection: $state.query.source) {
+                    Text("All sources").tag("")
+                    Text("Codex CLI").tag("codex_cli")
+                    Text("Claude Code").tag("claude_code_cli")
                 }
                 Picker("Date", selection: $state.query.date) {
                     ForEach(DateRange.allCases, id: \.self) { range in Text(range.rawValue).tag(range) }
@@ -168,8 +178,9 @@ struct SearchView: View {
         defer { if state.request == request { state.loading = false } }
         do {
             let page = try await Workspace.background {
-                try Workspace.decode(SearchPage.self, core.search(
+                try Workspace.decode(SearchPage.self, core.searchBySource(
                     text: snapshot.text, provider: snapshot.provider.isEmpty ? nil : snapshot.provider,
+                    source: snapshot.source.isEmpty ? nil : snapshot.source,
                     from: snapshot.date.from, before: nil, offset: UInt32(offset)
                 ))
             }

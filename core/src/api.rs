@@ -12,6 +12,7 @@ use std::sync::{
 #[derive(uniffi::Object)]
 pub struct MnemoCore {
     pub(crate) worker: IndexWorker,
+    pub(crate) active_intelligence: Mutex<Option<(String, Arc<AtomicBool>)>>,
     import_cancel: Mutex<Option<Arc<AtomicBool>>>,
 }
 
@@ -22,6 +23,7 @@ impl MnemoCore {
         Ok(Arc::new(Self {
             worker: IndexWorker::start(PathBuf::from(path))?,
             import_cancel: Mutex::new(None),
+            active_intelligence: Mutex::new(None),
         }))
     }
 
@@ -46,6 +48,9 @@ impl MnemoCore {
     }
 
     pub fn set_capture_paused(&self, paused: bool) -> Result<String> {
+        if paused {
+            self.signal_intelligence_cancel(None)?;
+        }
         self.worker
             .call(move |store, _| json(&store.set_capture_paused(paused)?))
     }
@@ -170,6 +175,7 @@ impl MnemoCore {
     }
 
     pub fn delete_conversation(&self, id: String) -> Result<()> {
+        self.signal_intelligence_cancel(None)?;
         self.worker
             .call(move |store, _| store.delete_conversation(&id))
     }
@@ -183,6 +189,7 @@ impl MnemoCore {
     }
 
     pub fn delete_all(&self) -> Result<String> {
+        self.signal_intelligence_cancel(None)?;
         self.cancel_import()?;
         self.worker.call(|store, _| {
             store.delete_all()?;

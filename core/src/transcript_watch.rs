@@ -206,12 +206,24 @@ fn open_transcript(path: &Path) -> Result<File> {
 }
 
 pub fn read_transcript(path: &Path, kind: CliKind, metadata: bool) -> Result<Transcript> {
+    Ok(read_with_fingerprint(path, kind, metadata)?.0)
+}
+
+pub fn read_with_fingerprint(
+    path: &Path,
+    kind: CliKind,
+    metadata: bool,
+) -> Result<(Transcript, String)> {
+    use sha2::{Digest, Sha256};
     let file = open_transcript(path)?;
     let mut bytes = Vec::new();
     file.take(MAX_TRANSCRIPT as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| CoreError::InvalidInput)?;
-    Transcript::parse(kind, &bytes, metadata)
+    Ok((
+        Transcript::parse(kind, &bytes, metadata)?,
+        format!("{:x}", Sha256::digest(&bytes)),
+    ))
 }
 
 #[cfg(test)]

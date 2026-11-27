@@ -41,7 +41,7 @@ struct MnemoApp: App {
             Button(workspace.consent.paused ? "Resume Capture" : "Pause Capture") {
                 Task { await workspace.setPaused(!workspace.consent.paused) }
             }
-            .disabled(workspace.core == nil || workspace.captureBusy || workspace.consent.sources.isEmpty)
+            .disabled(workspace.core == nil || workspace.captureBusy)
             Divider()
             Button("Quit Mnemo") { NSApplication.shared.terminate(nil) }.keyboardShortcut("q")
         } label: {

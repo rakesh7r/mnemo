@@ -17,6 +17,7 @@ pub mod extraction;
 pub mod import;
 pub mod index_queue;
 pub mod indexing;
+mod integration_api;
 pub mod intelligence;
 pub mod intelligence_queue;
 pub mod knowledge;

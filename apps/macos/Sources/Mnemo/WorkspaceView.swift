@@ -59,6 +59,8 @@ struct WorkspaceView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if let core = workspace.core {
                     captureSettings
+                    CLISettingsView(core: core, workspace: workspace)
+                    IntelligenceSettingsView(core: core)
                     LauncherSettingsView(settings: workspace.launcher)
                     DiagnosticsView(core: core, deleteAll: { try await workspace.deleteAll() })
                     Button("Import Conversations…") { workspace.showsImport = true }
@@ -97,7 +99,7 @@ struct WorkspaceView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             LabeledContent("Global capture", value: workspace.consent.paused ? "Paused" : "Enabled")
-            if !workspace.consent.sources.isEmpty {
+            if workspace.core != nil {
                 Button(workspace.consent.paused ? "Resume Capture" : "Pause Capture") {
                     Task { await workspace.setPaused(!workspace.consent.paused) }
                 }
