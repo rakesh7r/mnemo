@@ -73,25 +73,25 @@ impl Store {
             .generation
             .checked_add(1)
             .ok_or(CoreError::Storage)?;
-        self.save_capture_consent(&consent)?;
+        let tx = self.db.transaction()?;
+        save_capture_consent_on(&tx, &consent)?;
+        tx.execute(
+            "UPDATE intelligence_jobs SET state='cancelled'
+            WHERE state IN ('running','queued','awaiting_consent') AND consent_generation!=?1",
+            [consent.generation],
+        )?;
+        tx.commit()?;
         Ok(consent)
     }
 
     pub(crate) fn reset_capture_consent(&mut self, generation: u64) -> Result<()> {
-        self.save_capture_consent(&CaptureConsent {
-            generation,
-            ..CaptureConsent::default()
-        })
-    }
-
-    fn save_capture_consent(&self, consent: &CaptureConsent) -> Result<()> {
-        let json = serde_json::to_string(consent).map_err(|_| CoreError::Storage)?;
-        self.db.execute(
-            "INSERT INTO settings(key, value) VALUES ('capture_consent', ?1)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![json],
-        )?;
-        Ok(())
+        save_capture_consent_on(
+            &self.db,
+            &CaptureConsent {
+                generation,
+                ..CaptureConsent::default()
+            },
+        )
     }
 
     pub fn capture_snapshot(&mut self, payload: &[u8], generation: u64) -> Result<String> {
@@ -109,6 +109,19 @@ impl Store {
         }
         self.reconcile_snapshot(event)
     }
+}
+
+pub(crate) fn save_capture_consent_on(
+    db: &rusqlite::Connection,
+    consent: &CaptureConsent,
+) -> Result<()> {
+    let json = serde_json::to_string(consent).map_err(|_| CoreError::Storage)?;
+    db.execute(
+        "INSERT INTO settings(key,value) VALUES('capture_consent',?1)
+        ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        params![json],
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]

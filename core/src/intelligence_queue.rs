@@ -74,6 +74,11 @@ impl Store {
         }
         let provider =
             serde_json::to_string(&settings.provider).map_err(|_| CoreError::InvalidInput)?;
+        let mut consent = self.capture_consent()?;
+        consent.generation = consent
+            .generation
+            .checked_add(1)
+            .ok_or(CoreError::Storage)?;
         let tx = self.db.transaction()?;
         tx.execute(
             "INSERT INTO provider_settings VALUES(1,?1,?2,?3,?4)
@@ -86,6 +91,7 @@ impl Store {
             ],
         )?;
         tx.execute("UPDATE intelligence_jobs SET state='cancelled' WHERE state IN ('queued','running','awaiting_consent')",[])?;
+        crate::consent::save_capture_consent_on(&tx, &consent)?;
         tx.commit()?;
         Ok(())
     }
@@ -484,5 +490,56 @@ mod budget_tests {
                 .unwrap(),
             10
         );
+    }
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::tests::fixture;
+    use super::*;
+
+    #[test]
+    fn lifecycle_revocation_and_deletion_prevent_stale_intelligence_commits() {
+        for change in ["pause", "remove_provider", "delete"] {
+            let mut store = Store::memory().unwrap();
+            let (board, mut request) = fixture(&mut store);
+            store.register_intelligence(&board, &request).unwrap();
+            store.begin_attempt(&board, &request, 0).unwrap();
+            match change {
+                "pause" => {
+                    store.set_capture_paused(true).unwrap();
+                }
+                "remove_provider" => {
+                    let config = store.provider_settings().unwrap();
+                    store
+                        .save_provider_settings(&ProviderSettings::default())
+                        .unwrap();
+                    store.save_provider_settings(&config).unwrap();
+                }
+                "delete" => {
+                    let chat: String = store
+                        .db
+                        .query_row(
+                            "SELECT conversation_id FROM messages WHERE id=?1",
+                            [&request.sources[0].message_id],
+                            |r| r.get(0),
+                        )
+                        .unwrap();
+                    store.delete_conversation(&chat).unwrap();
+                }
+                _ => unreachable!(),
+            }
+            assert!(store.finish_intelligence(&board, &request, "{}").is_err());
+            assert_eq!(
+                store
+                    .db
+                    .query_row("SELECT count(*) FROM intelligence_results", [], |r| r
+                        .get::<_, u64>(0))
+                    .unwrap(),
+                0
+            );
+            request.provider = IntelligenceKind::Codex;
+            assert!(store.register_intelligence(&board, &request).is_err());
+        }
     }
 }
