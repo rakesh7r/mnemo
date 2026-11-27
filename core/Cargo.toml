@@ -17,3 +17,6 @@ sha2 = "=0.10.9"
 uniffi = "=0.28.3"
 sqlite-vec = "=0.1.6"
 tokenizers = { version = "=0.21.4", default-features = false, features = ["onig"] }
+ort = { version = "=2.0.0-rc.9", default-features = false, features = ["load-dynamic"] }
+ort-sys = { version = "=2.0.0-rc.9", default-features = false }
+sha1 = "=0.10.6"
