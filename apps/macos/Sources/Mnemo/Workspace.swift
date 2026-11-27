@@ -213,6 +213,14 @@ final class Workspace: ObservableObject {
             guard changed.tasks.first?.task_state == "done", changed.tasks.first?.body == "Edited",
                   evidence.first?.quote == "🧪", evidence.first?.conversation_id == chat
             else { throw CocoaError(.fileReadUnknown) }
+            _ = try await workspaceAction(core, ["action": "task", "board": target, "item": task, "state": "open"])
+            let visible = try await Self.background { try Self.decode(RediscoveryResponse.self, core.rediscover()) }
+            guard let open = visible.items.tasks.first, open.item_id == task else { throw CocoaError(.fileReadUnknown) }
+            _ = try await workspaceAction(core, ["action": "suppress", "fingerprint": open.fingerprint, "days": 7])
+            let hidden = try await Self.background { try Self.decode(RediscoveryResponse.self, core.rediscover()) }
+            guard hidden.items.tasks.isEmpty, hidden.suppressed.first?.fingerprint == open.fingerprint
+            else { throw CocoaError(.fileReadUnknown) }
+            _ = try await workspaceAction(core, ["action": "restore", "fingerprint": open.fingerprint])
             let suite = "com.localmemory.mnemo.smoke.\(UUID().uuidString)"
             guard let preferences = UserDefaults(suiteName: suite) else { throw CocoaError(.fileReadUnknown) }
             defer { preferences.removePersistentDomain(forName: suite) }
