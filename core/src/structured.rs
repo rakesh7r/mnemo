@@ -166,3 +166,51 @@ mod tests {
         assert_eq!(accepted[0].evidence[0].start_offset, 7);
     }
 }
+
+#[cfg(test)]
+mod contract_tests {
+    use super::*;
+    use crate::intelligence::{GenerationRequest, IntelligenceKind, Operation};
+    use crate::{extraction::tests::Fixture, intelligence::IntelligenceProvider};
+    use serde_json::json;
+    use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn twenty_synthetic_windows_validate_through_test_transport() {
+        let windows: Vec<(String, String, Kind, Intent, bool)> =
+            serde_json::from_str(include_str!("../../fixtures/extraction-windows.json")).unwrap();
+        assert_eq!(windows.len(), 20);
+        let mut accepted = 0;
+        for (index, (role, text, kind, intent, expected)) in windows.into_iter().enumerate() {
+            let message_id = uuid::Uuid::new_v4().to_string();
+            let request = GenerationRequest {
+                id: index.to_string(),
+                schema_version: 1,
+                operation: Operation::ExtractItems,
+                provider: IntelligenceKind::Ollama,
+                model: "test-transport".into(),
+                sources: vec![SourceWindow {
+                    message_id: message_id.clone(),
+                    revision: 1,
+                    start_offset: 0,
+                    role,
+                    text: text.clone(),
+                }],
+                question: None,
+                consent_generation: 0,
+            };
+            let fixture = Fixture(
+                json!({"items":[{"kind":kind,"title":"Synthetic result","body":"",
+                "intent":intent,"evidence":[{"message_id":message_id,"revision":1,"quote":text}]}]}),
+            );
+            let response = fixture.generate(&request, &AtomicBool::new(false)).unwrap();
+            let validated = validate_items(response.result, &request.sources);
+            assert_eq!(validated.is_ok(), expected, "fixture {index}");
+            if let Ok(items) = validated {
+                assert_eq!(items[0].evidence[0].end_offset, text.chars().count());
+                accepted += 1;
+            }
+        }
+        assert_eq!(accepted, 18);
+    }
+}
