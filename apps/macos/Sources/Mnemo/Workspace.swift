@@ -1,0 +1,95 @@
+import Foundation
+import SwiftUI
+
+struct CapturePolicy: Decodable {
+    var generation: UInt64 = 0
+    var paused = true
+    var sources: [String: String] = [:]
+}
+
+@MainActor
+final class Workspace: ObservableObject {
+    @Published private(set) var core: MnemoCore?
+    @Published private(set) var consent = CapturePolicy()
+    @Published private(set) var captureBusy = false
+    @Published var error: String?
+    @Published private(set) var permission = AXDiscovery.system.trusted()
+
+    func start() async {
+        guard core == nil else { return }
+        do {
+            let path = try Self.storePath()
+            let opened = try await Self.background { try MnemoCore.open(path: path) }
+            consent = try await Self.background { try Self.decode(CapturePolicy.self, opened.captureConsent()) }
+            core = opened
+            await runLaunchSmokeIfRequested(opened)
+        } catch {
+            self.error = "Mnemo couldn’t open its local database."
+        }
+    }
+
+    func setPaused(_ paused: Bool) async {
+        await updatePolicy { try $0.setCapturePaused(paused: paused) }
+    }
+
+    func selectSource(_ source: String?, provider: NativeProvider) async {
+        await updatePolicy { try $0.setCaptureSource(provider: provider.rawValue, source: source) }
+    }
+
+    func requestPermission() {
+        permission = AXDiscovery.promptForPermission()
+    }
+
+    func refreshPermission() {
+        permission = AXDiscovery.system.trusted()
+    }
+
+    private func updatePolicy(_ update: @escaping @Sendable (MnemoCore) throws -> String) async {
+        guard let core, !captureBusy else { return }
+        captureBusy = true
+        defer { captureBusy = false }
+        do {
+            consent = try await Self.background { try Self.decode(CapturePolicy.self, update(core)) }
+        } catch {
+            self.error = "Mnemo couldn’t save the capture settings."
+        }
+    }
+
+    nonisolated static func background<T: Sendable>(_ run: @escaping @Sendable () throws -> T) async throws -> T {
+        try await Task.detached(priority: .userInitiated, operation: run).value
+    }
+
+    nonisolated static func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
+        try JSONDecoder().decode(type, from: Data(json.utf8))
+    }
+
+    private static func storePath() throws -> String {
+        if ProcessInfo.processInfo.arguments.contains("--smoke-launch") {
+            guard let path = ProcessInfo.processInfo.environment["MNEMO_SMOKE_DB"] else {
+                throw CocoaError(.fileNoSuchFile)
+            }
+            return path
+        }
+        let directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                    appropriateFor: nil, create: true)
+        return directory.appendingPathComponent("com.localmemory.mnemo/store.sqlite").path
+    }
+
+    private func runLaunchSmokeIfRequested(_ core: MnemoCore) async {
+        guard ProcessInfo.processInfo.arguments.contains("--smoke-launch") else { return }
+        do {
+            guard consent.paused, consent.sources.isEmpty else { throw CocoaError(.fileReadUnknown) }
+            try await Self.background {
+                _ = try core.setCaptureSource(provider: "chatgpt", source: "browser")
+                _ = try core.setCapturePaused(paused: false)
+                _ = try core.setCapturePaused(paused: true)
+            }
+            print("App launched, updated consent, paused capture and quit: passed")
+            fflush(stdout)
+            NSApplication.shared.terminate(nil)
+        } catch {
+            FileHandle.standardError.write(Data("App launch smoke failed.\n".utf8))
+            exit(1)
+        }
+    }
+}

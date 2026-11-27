@@ -1,0 +1,77 @@
+import SwiftUI
+
+struct WorkspaceView: View {
+    @ObservedObject var workspace: Workspace
+
+    var body: some View {
+        NavigationSplitView {
+            List {
+                Label("Capture Settings", systemImage: "gearshape").font(.body.weight(.medium))
+            }
+            .navigationSplitViewColumnWidth(min: 170, ideal: 205)
+        } detail: {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    Label("Local workspace", systemImage: "internaldrive")
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Text("Keep your AI conversations.")
+                        .font(.system(size: 34, weight: .semibold))
+                    Text("Mnemo stores conversations and search indexes on this Mac. Capture starts paused and requires you to choose a source. Native capture requires Accessibility permission. Automatic capture is limited to verified layouts and explicitly selected sessions.")
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if workspace.core != nil {
+                        captureSettings
+                    } else if workspace.error == nil {
+                        ProgressView("Opening local workspace…")
+                    }
+                }
+                .frame(maxWidth: 640, alignment: .leading)
+                .padding(36)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .navigationTitle("Settings")
+        }
+        .alert("Mnemo", isPresented: Binding(get: { workspace.error != nil }, set: {
+            if !$0 { workspace.error = nil }
+        })) {
+            Button("OK") { workspace.error = nil }
+        } message: {
+            Text(workspace.error ?? "")
+        }
+    }
+
+    private var captureSettings: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Capture").font(.title2.weight(.semibold))
+            LabeledContent("Accessibility", value: workspace.permission ? "Allowed" : "Permission needed")
+            HStack {
+                Button("Request Accessibility Access") { workspace.requestPermission() }
+                Button("Check Status") { workspace.refreshPermission() }
+            }
+            Divider()
+            ForEach(NativeProvider.allCases, id: \.self) { provider in
+                LabeledContent(provider.label, value: provider == .gemini ? "Native unavailable" : "Native layout unverified")
+            }
+            LabeledContent("Global capture", value: workspace.consent.paused ? "Paused" : "Enabled")
+            if !workspace.consent.sources.isEmpty {
+                Button(workspace.consent.paused ? "Resume Capture" : "Pause Capture") {
+                    Task { await workspace.setPaused(!workspace.consent.paused) }
+                }
+                .disabled(workspace.captureBusy)
+            }
+        }
+        .padding(20)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+    }
+}
+
+extension NativeProvider {
+    var label: String {
+        switch self {
+        case .chatgpt: "ChatGPT"
+        case .claude: "Claude"
+        case .gemini: "Gemini"
+        }
+    }
+}

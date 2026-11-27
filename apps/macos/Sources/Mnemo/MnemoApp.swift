@@ -1,10 +1,35 @@
+import AppKit
 import SwiftUI
 
 @main
 struct MnemoApp: App {
+    @StateObject private var workspace = Workspace()
+    @Environment(\.openWindow) private var openWindow
+
     var body: some Scene {
-        WindowGroup {
-            Text("Mnemo")
+        Window("Mnemo", id: "workspace") {
+            WorkspaceView(workspace: workspace)
+                .frame(minWidth: 760, minHeight: 480)
+                .task { await workspace.start() }
         }
+        .defaultSize(width: 1020, height: 680)
+
+        MenuBarExtra {
+            Button("Open Mnemo") { showWorkspace() }
+            Button("Capture Settings") { showWorkspace() }
+            Button(workspace.consent.paused ? "Resume Capture" : "Pause Capture") {
+                Task { await workspace.setPaused(!workspace.consent.paused) }
+            }
+            .disabled(workspace.core == nil || workspace.captureBusy || workspace.consent.sources.isEmpty)
+            Divider()
+            Button("Quit Mnemo") { NSApplication.shared.terminate(nil) }.keyboardShortcut("q")
+        } label: {
+            Label("Mnemo", systemImage: workspace.consent.paused ? "archivebox" : "archivebox.fill")
+        }
+    }
+
+    private func showWorkspace() {
+        openWindow(id: "workspace")
+        NSApplication.shared.activate(ignoringOtherApps: true)
     }
 }
