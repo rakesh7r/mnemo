@@ -104,6 +104,15 @@ final class Workspace: ObservableObject {
                 ))
                 guard found.results.first?.conversation_id == id, excluded.results.isEmpty,
                       found.mode == "keyword_only" else { throw CocoaError(.fileReadUnknown) }
+                let detail = try Self.decode(ConversationDetail.self, core.conversation(id: id))
+                guard detail.messages.first?.content == "Synthetic keyword checkpoint",
+                      detail.messages.first?.label == "User", detail.conversation.link == nil
+                else { throw CocoaError(.fileReadUnknown) }
+                let safe = ConversationDetail.Source(id: "fixture", title: "Fixture", provider: "chatgpt",
+                    source_url: "https://chatgpt.com/c/local-fixture", created_at: nil, captured_at: 0)
+                let unsafe = ConversationDetail.Source(id: "fixture", title: "Fixture", provider: "chatgpt",
+                    source_url: "https://chatgpt.com.evil.test/c/local-fixture", created_at: nil, captured_at: 0)
+                guard safe.link != nil, unsafe.link == nil else { throw CocoaError(.fileReadUnknown) }
             }
             print("App launch, temporary search data, filters, capture settings and quit: passed")
             fflush(stdout)

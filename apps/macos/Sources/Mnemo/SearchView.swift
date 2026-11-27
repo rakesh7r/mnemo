@@ -51,6 +51,7 @@ struct SearchView: View {
         @Published var query = Query()
         @Published var hits: [SearchHit] = []
         @Published var selected: String?
+        @Published var opened: SearchHit?
         @Published var mode = "keyword_only"
         @Published var loading = false
         @Published var searchError = false
@@ -109,15 +110,22 @@ struct SearchView: View {
                         }
                         .padding(.vertical, 6)
                         .tag(hit.id)
+                        .onTapGesture(count: 2) { state.opened = hit }
                     }
                 }
                 .listStyle(.plain)
-                if state.more {
-                    Button("Show More") {
-                        let snapshot = state.query
-                        Task { await load(snapshot, append: true) }
+                HStack {
+                    Button("Open Conversation") {
+                        state.opened = state.hits.first { $0.id == state.selected }
                     }
-                    .disabled(state.loading)
+                    .disabled(state.selected == nil)
+                    if state.more {
+                        Button("Show More") {
+                            let snapshot = state.query
+                            Task { await load(snapshot, append: true) }
+                        }
+                        .disabled(state.loading)
+                    }
                 }
             }
         }
@@ -130,6 +138,9 @@ struct SearchView: View {
             await load(snapshot, append: false)
         }
         .onAppear { inputFocused = true }
+        .sheet(item: $state.opened) { hit in
+            ConversationView(core: core, hit: hit)
+        }
     }
 
     private func load(_ snapshot: Query, append: Bool) async {
