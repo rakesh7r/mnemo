@@ -12,6 +12,7 @@ use std::sync::{
 #[derive(uniffi::Object)]
 pub struct MnemoCore {
     pub(crate) worker: IndexWorker,
+    pub(crate) pending_analysis: Mutex<Option<(String, crate::payload::Prepared)>>,
     pub(crate) active_intelligence: Mutex<Option<(String, Arc<AtomicBool>)>>,
     import_cancel: Mutex<Option<Arc<AtomicBool>>>,
 }
@@ -24,6 +25,7 @@ impl MnemoCore {
             worker: IndexWorker::start(PathBuf::from(path))?,
             import_cancel: Mutex::new(None),
             active_intelligence: Mutex::new(None),
+            pending_analysis: Mutex::new(None),
         }))
     }
 

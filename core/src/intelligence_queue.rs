@@ -164,6 +164,16 @@ impl Store {
         request: &GenerationRequest,
         result: &str,
     ) -> Result<()> {
+        self.finish_intelligence_with(board, request, result, |_| Ok(()))
+    }
+
+    pub(crate) fn finish_intelligence_with(
+        &mut self,
+        board: &str,
+        request: &GenerationRequest,
+        result: &str,
+        write: impl FnOnce(&Connection) -> Result<()>,
+    ) -> Result<()> {
         self.check_generation(request)?;
         if result.len() > 65_536 {
             return Err(CoreError::InvalidInput);
@@ -178,6 +188,7 @@ impl Store {
             "INSERT INTO intelligence_results VALUES(?1,?2,?3)",
             params![request.id, result, now()],
         )?;
+        write(&tx)?;
         tx.commit()?;
         Ok(())
     }

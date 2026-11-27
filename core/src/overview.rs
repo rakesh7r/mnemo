@@ -78,61 +78,72 @@ impl Store {
         bullets: Vec<SummaryBullet>,
         windows: &[SourceWindow],
     ) -> Result<()> {
-        if bullets.is_empty() || bullets.len() > 10 || model.trim().is_empty() {
+        let tx = self.db.transaction()?;
+        save_summary_on(&tx, board, model, bullets, windows)?;
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+pub(crate) fn save_summary_on(
+    tx: &rusqlite::Connection,
+    board: &str,
+    model: &str,
+    bullets: Vec<SummaryBullet>,
+    windows: &[SourceWindow],
+) -> Result<()> {
+    if bullets.is_empty() || bullets.len() > 10 || model.trim().is_empty() {
+        return Err(CoreError::InvalidInput);
+    }
+    require_active_board(tx, board)?;
+    let mut source_revisions = BTreeSet::new();
+    let mut summary = Vec::new();
+    for bullet in bullets {
+        if bullet.text.trim().is_empty()
+            || bullet.text.len() > 2_048
+            || bullet.evidence.is_empty()
+            || bullet.evidence.len() > 8
+        {
             return Err(CoreError::InvalidInput);
         }
-        let tx = self.db.transaction()?;
-        require_active_board(&tx, board)?;
-        let mut source_revisions = BTreeSet::new();
-        let mut summary = Vec::new();
-        for bullet in bullets {
-            if bullet.text.trim().is_empty()
-                || bullet.text.len() > 2_048
-                || bullet.evidence.is_empty()
-                || bullet.evidence.len() > 8
-            {
+        let mut evidence = Vec::new();
+        for citation in bullet.evidence {
+            let (span, _) = validate_quote(&citation, windows)?;
+            if resolve(tx, &span)? != citation.quote {
                 return Err(CoreError::InvalidInput);
             }
-            let mut evidence = Vec::new();
-            for citation in bullet.evidence {
-                let (span, _) = validate_quote(&citation, windows)?;
-                if resolve(&tx, &span)? != citation.quote {
-                    return Err(CoreError::InvalidInput);
-                }
-                let member: bool = tx.query_row(
+            let member: bool = tx.query_row(
                     "SELECT EXISTS(SELECT 1 FROM messages m JOIN board_conversations b ON b.conversation_id=m.conversation_id
                      WHERE m.id=?1 AND m.status='final' AND b.board_id=?2)",
                     params![span.message_id,board],|r|r.get(0),
                 )?;
-                if !member {
-                    return Err(CoreError::InvalidInput);
-                }
-                source_revisions.insert((span.message_id.clone(), span.revision));
-                evidence.push(span);
+            if !member {
+                return Err(CoreError::InvalidInput);
             }
-            summary.push(SummaryLine {
-                text: bullet.text,
-                evidence,
-            });
+            source_revisions.insert((span.message_id.clone(), span.revision));
+            evidence.push(span);
         }
-        let fingerprint =
-            hash(&serde_json::to_string(&source_revisions).map_err(|_| CoreError::InvalidInput)?);
-        let text = serde_json::to_string(&summary).map_err(|_| CoreError::InvalidInput)?;
-        tx.execute(
+        summary.push(SummaryLine {
+            text: bullet.text,
+            evidence,
+        });
+    }
+    let fingerprint =
+        hash(&serde_json::to_string(&source_revisions).map_err(|_| CoreError::InvalidInput)?);
+    let text = serde_json::to_string(&summary).map_err(|_| CoreError::InvalidInput)?;
+    tx.execute(
             "INSERT INTO board_summaries VALUES(?1,?2,?3,?4,'current',?5)
              ON CONFLICT(board_id) DO UPDATE SET text=?2,input_fingerprint=?3,model_id=?4,state='current',updated_at=?5",
             params![board,text,fingerprint,model,now()],
         )?;
-        tx.execute("DELETE FROM summary_sources WHERE board_id=?1", [board])?;
-        for (message, revision) in source_revisions {
-            tx.execute(
-                "INSERT INTO summary_sources VALUES(?1,?2,?3)",
-                params![board, message, revision],
-            )?;
-        }
-        tx.commit()?;
-        Ok(())
+    tx.execute("DELETE FROM summary_sources WHERE board_id=?1", [board])?;
+    for (message, revision) in source_revisions {
+        tx.execute(
+            "INSERT INTO summary_sources VALUES(?1,?2,?3)",
+            params![board, message, revision],
+        )?;
     }
+    Ok(())
 }
 
 #[cfg(test)]

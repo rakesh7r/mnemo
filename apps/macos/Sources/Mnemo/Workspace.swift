@@ -242,6 +242,15 @@ final class Workspace: ObservableObject {
                 guard preview.summary.messages == 2, page.results.first?.conversation_id == id
                 else { throw CocoaError(.fileReadUnknown) }
             }
+            try await Self.background {
+                let quotes = try Self.decode([BoardQuote].self, core.askBoardExcerpts(board: target, question: "fixture"))
+                guard !quotes.isEmpty, quotes.allSatisfy({ $0.conversation_id == chat })
+                else { throw CocoaError(.fileReadUnknown) }
+                do {
+                    _ = try core.previewBoardAnalysis(board: target, question: "fixture", operation: "answer_question")
+                    throw CocoaError(.fileReadUnknown)
+                } catch CoreError.ProviderUnavailable {}
+            }
             let suite = "com.localmemory.mnemo.smoke.\(UUID().uuidString)"
             guard let preferences = UserDefaults(suiteName: suite) else { throw CocoaError(.fileReadUnknown) }
             defer { preferences.removePersistentDomain(forName: suite) }

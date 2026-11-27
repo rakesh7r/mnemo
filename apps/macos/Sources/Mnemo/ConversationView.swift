@@ -99,6 +99,12 @@ struct ConversationView: View {
                         }
                     }
                 }
+                if state.detail != nil {
+                    Menu("Privacy") {
+                        Button("Exclude from Intelligence") { Task { await setExcluded(true) } }
+                        Button("Allow for Intelligence") { Task { await setExcluded(false) } }
+                    }
+                }
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
             }
             .padding(20)
@@ -165,6 +171,16 @@ struct ConversationView: View {
         }
         .padding(20)
         .frame(width: 560, height: 330)
+    }
+
+    private func setExcluded(_ excluded: Bool) async {
+        let core = self.core
+        let id = hit.conversation_id
+        do {
+            try await Workspace.background { try core.excludeIntelligenceSource(conversation: id, excluded: excluded) }
+            state.message = excluded ? "This conversation is excluded from intelligence requests."
+                : "This conversation can be selected for an approved request."
+        } catch { state.message = "Mnemo couldn’t save this privacy setting." }
     }
 
     private func link(_ board: ProjectBoard) async {

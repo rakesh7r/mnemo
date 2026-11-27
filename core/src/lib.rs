@@ -1,4 +1,5 @@
 mod api;
+pub mod ask_board;
 pub mod board_search;
 pub mod boards;
 pub mod browser_bridge;

@@ -21,6 +21,7 @@ struct BoardDetailView: View {
         @Published var tab = Tab.overview
         @Published var failed = false
         @Published var editing = false
+        @Published var analysis = false
         @Published var title = ""
         @Published var summary = ""
         @Published var showAdd = false
@@ -68,6 +69,11 @@ struct BoardDetailView: View {
             AddBoardConversationView(core: core, board: id, members: Set(state.detail?.conversations.map(\.id) ?? []))
         }
         .sheet(isPresented: $state.editing) { editSheet }
+        .sheet(isPresented: $state.analysis) {
+            if let board = state.detail?.board {
+                AskBoardView(core: core, board: board, didApply: reload, openSource: { state.opened = $0 })
+            }
+        }
         .confirmationDialog("Delete this board?", isPresented: $state.confirmDelete) {
             Button("Delete Board", role: .destructive) {
                 Task {
@@ -102,6 +108,7 @@ struct BoardDetailView: View {
                 if detail.board.archived_at != nil { Text("Archived").font(.caption).foregroundStyle(.secondary) }
             }
             Spacer()
+            Button("Ask Board") { state.analysis = true }
             Menu("Board Actions") {
                 Button("Edit Board…") {
                     state.title = detail.board.title

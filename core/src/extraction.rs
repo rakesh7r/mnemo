@@ -281,7 +281,7 @@ impl Store {
     }
 }
 
-fn persist_items(db: &Connection, board: &str, items: Vec<ValidatedItem>) -> Result<()> {
+pub(crate) fn persist_items(db: &Connection, board: &str, items: Vec<ValidatedItem>) -> Result<()> {
     for item in items {
         let mut spans: Vec<_> = item
             .evidence
