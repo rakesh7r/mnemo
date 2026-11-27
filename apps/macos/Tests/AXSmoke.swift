@@ -30,6 +30,7 @@ struct AXSmoke {
         testTreeBounds()
         testChatGPTExtraction()
         testClaudeExtraction()
+        testNativeSchedule()
         print("AX tree bounds and sanitized diagnostics: passed")
         print("AX permission, revocation, signature and paused state fixtures: passed")
     }
@@ -103,5 +104,22 @@ struct AXSmoke {
         _ = fixture.accept(depth: 2, role: "AXStaticText", identifier: "fixture-model-1") { "Fixture answer" }
         precondition(fixture.turns.map(\.role) == [.user, .assistant])
         print("Claude synthetic role extraction and unknown layout rejection: passed")
+    }
+
+    static func testNativeSchedule() {
+        var schedule = NativeCaptureSchedule()
+        precondition(schedule.shouldInspect(at: 0))
+        precondition(!schedule.shouldInspect(at: 1))
+        schedule.notify(at: 1)
+        schedule.notify(at: 1.2)
+        precondition(!schedule.shouldInspect(at: 1.4))
+        precondition(schedule.shouldInspect(at: 1.5))
+
+        let answer = NativeTurn(key: "test", role: .assistant, text: "A")
+        let revised = NativeTurn(key: "test", role: .assistant, text: "A reply")
+        precondition(schedule.status(for: answer, at: 10) == "streaming")
+        precondition(schedule.status(for: answer, at: 12) == "final")
+        precondition(schedule.status(for: revised, at: 12.1) == "streaming")
+        print("Native polling, debounce and streaming fixtures: passed")
     }
 }
