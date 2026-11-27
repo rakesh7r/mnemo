@@ -1,6 +1,6 @@
 # Mnemo
 
-Mnemo is a native macOS workspace for finding AI conversations. The current local build supports manual paste, normalized JSON and ChatGPT export import, keyword search, a conversation viewer, and local deletion. Browser capture is experimental and requires a separately installed extension plus explicit app, site and conversation permission.
+Mnemo is a native macOS workspace for finding AI conversations. The local build supports manual paste, normalized JSON and ChatGPT export import, keyword search, board-scoped retrieval, project boards, source-linked cards and tasks, and Rediscover. Browser capture is experimental and requires a separately installed extension plus explicit app, site and conversation permission.
 
 ## Build and run
 
@@ -37,6 +37,12 @@ Choose **Import Conversations** from the Mnemo menu or Search empty state. Paste
 
 Providers are `chatgpt`, `claude`, `gemini` and `unknown`. Roles are `user`, `assistant` and `unknown`. An optional `created_at` is in UTC milliseconds. Open a search result to read its original text and neighboring turns, copy a message or delete the local conversation.
 
+## Boards and Rediscover
+
+Create a project board and add local conversations from board search or the conversation viewer. Use **Pin Excerpt** on a source message to save an exact passage. Every board has Overview, Conversations, Knowledge, Tasks and Timeline tabs. An original conversation can belong to multiple boards. Confirm a merge to move pins and combine memberships and cards, or archive a board to hide it from active work.
+
+Knowledge cards support ideas, plans, decisions, tasks, questions and notes. Rediscover surfaces saved ideas and plans after 14 days of inactivity and confirmed open tasks. When local vectors are available, it can also suggest similar conversations. Snooze, dismiss and restore suggestions from Rediscover. Generative intelligence is disabled at this checkpoint. Manual cards, board search, timelines and rediscovery remain available.
+
 ## Optional local models and browser capture
 
 - Run `scripts/setup-model.sh --download` and type `download` at the prompt to fetch the pinned BGE-small-en-v1.5 files from BAAI. Use `scripts/setup-model.sh --import DIRECTORY` to verify and install local copies. Obtain a trusted arm64 ONNX Runtime 1.20 library separately, then select both the local model folder and runtime in Settings. Without a model, keyword search remains available. [BGE model and MIT license](https://huggingface.co/BAAI/bge-small-en-v1.5).
@@ -53,6 +59,7 @@ scripts/register-native-host.sh EXTENSION_ID "$PWD/dist/release/Mnemo.app/Conten
 ```sh
 MNEMO_APP_BINARY="$PWD/dist/release/Mnemo.app/Contents/MacOS/Mnemo" scripts/smoke-app.sh
 scripts/benchmark.sh core
+scripts/benchmark.sh workspace
 scripts/benchmark.sh idle
 ```
 
