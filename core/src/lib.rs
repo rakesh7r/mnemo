@@ -6,6 +6,7 @@ pub mod capture;
 pub mod centroids;
 mod chatgpt_export;
 pub mod chunking;
+pub mod claude_policy;
 pub mod cli_discovery;
 pub mod codex_protocol;
 pub mod consent;
