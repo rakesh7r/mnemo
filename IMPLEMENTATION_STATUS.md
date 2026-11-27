@@ -12,7 +12,7 @@ PARTIAL indicates that an acceptance criterion remains unverified or incomplete.
 |---|---|---|---|---|
 | T01 | Inspect repo, macOS/Xcode/Rust/Node availability; record versions and constraints | Environment report exists; no unrelated files changed | PASS | `git status --short`, `sw_vers`, `swift --version`, `xcodebuild -version`, `rustc --version`, `cargo --version`, `node --version`, `sqlite3 --version`. Recorded above. |
 | T02 | Initialize workspace, Swift app project, scripts and pinned dependencies | `cargo check` and Swift project build succeed where toolchain exists | PASS | `CARGO_HOME="$PWD/.cargo-cache" cargo check --manifest-path core/Cargo.toml --locked` and SwiftPM build passed with local Clang cache and `--manifest-cache none --disable-sandbox`. |
-| T03 | Define shared types and error codes | Serialization round-trip tests for all providers/roles; invalid enums rejected | PENDING | — |
+| T03 | Define shared types and error codes | Serialization round-trip tests for all providers/roles; invalid enums rejected | PASS | `scripts/test.sh`: 1 Rust test passed; provider and role enum round trips and rejection verified. |
 | T04 | Create versioned SQLite migrations | Fresh DB and reopen tests pass; FK enforcement verified | PENDING | — |
 | T05 | Implement conversation/message CRUD | Insert/read/update/delete integration test passes | PENDING | — |
 | T06 | Implement snapshot validation | Reject oversized, malformed and disallowed-origin fixtures | PENDING | — |
