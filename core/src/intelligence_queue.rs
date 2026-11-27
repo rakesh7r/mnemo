@@ -352,3 +352,126 @@ pub(crate) mod tests {
         assert!(store.intelligence_queue().unwrap().is_empty());
     }
 }
+
+impl Store {
+    pub fn begin_attempt(
+        &mut self,
+        board: &str,
+        request: &GenerationRequest,
+        timestamp: i64,
+    ) -> Result<String> {
+        self.check_generation(request)?;
+        let limit = self.provider_settings()?.daily_limit;
+        let tx = self.db.transaction()?;
+        validate_sources(&tx, board, request)?;
+        let day = timestamp.div_euclid(crate::rediscover::DAY_MS) * crate::rediscover::DAY_MS;
+        let attempts: u32 = tx.query_row(
+            "SELECT count(*) FROM usage_events WHERE started_at>=?1 AND started_at<?2",
+            params![day, day.saturating_add(crate::rediscover::DAY_MS)],
+            |r| r.get(0),
+        )?;
+        if attempts >= limit {
+            tx.execute(
+                "UPDATE intelligence_jobs SET state='blocked',error_code='daily_limit' WHERE id=?1",
+                [&request.id],
+            )?;
+            tx.commit()?;
+            return Err(CoreError::RateLimited);
+        }
+        let changed = tx.execute(
+            "UPDATE intelligence_jobs SET state='running',attempts=attempts+1
+            WHERE id=?1 AND state='queued' AND next_attempt_at<=?2
+              AND NOT EXISTS(SELECT 1 FROM intelligence_jobs WHERE state='running')",
+            params![request.id, timestamp],
+        )?;
+        if changed == 0 {
+            return Err(CoreError::ConsentRequired);
+        }
+        let attempt = uuid::Uuid::new_v4().to_string();
+        tx.execute(
+            "INSERT INTO usage_events VALUES(?1,?2,?3,?4,NULL,'running')",
+            params![
+                attempt,
+                request.id,
+                wire_name(&request.provider)?,
+                timestamp
+            ],
+        )?;
+        tx.commit()?;
+        Ok(attempt)
+    }
+
+    pub fn end_attempt(
+        &mut self,
+        id: &str,
+        attempt: &str,
+        outcome: &str,
+        tokens: Option<u64>,
+        retry: bool,
+        timestamp: i64,
+    ) -> Result<bool> {
+        if !matches!(outcome, "succeeded" | "failed" | "cancelled" | "blocked") {
+            return Err(CoreError::InvalidInput);
+        }
+        let tx = self.db.transaction()?;
+        tx.execute("UPDATE usage_events SET outcome=?2,reported_tokens=?3 WHERE id=?1 AND outcome='running'",
+            params![attempt,outcome,tokens])?;
+        let retrying = if outcome == "succeeded" {
+            false
+        } else {
+            let mut changed = 0;
+            if retry && outcome == "failed" {
+                changed=tx.execute("UPDATE intelligence_jobs SET state='queued',next_attempt_at=?2+(1000 << (attempts-1)),
+                       error_code='provider_transient' WHERE id=?1 AND state='running' AND attempts<=2",
+                    params![id,timestamp])?;
+            }
+            if changed == 0 {
+                tx.execute("UPDATE intelligence_jobs SET state=?2,error_code='generation_failed' WHERE id=?1 AND state='running'",
+                    params![id,outcome])?;
+            }
+            changed > 0
+        };
+        tx.commit()?;
+        Ok(retrying)
+    }
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::tests::fixture;
+    use super::*;
+
+    #[test]
+    fn eleventh_attempt_is_blocked_and_failed_attempts_consume_daily_budget() {
+        let mut store = Store::memory().unwrap();
+        let (board, mut request) = fixture(&mut store);
+        for index in 0..11 {
+            request.id = uuid::Uuid::new_v4().to_string();
+            request.question = Some(format!("Synthetic query {index}"));
+            store.register_intelligence(&board, &request).unwrap();
+            match store.begin_attempt(&board, &request, 0) {
+                Ok(id) => {
+                    assert!(index < 10);
+                    let retry = store
+                        .end_attempt(&request.id, &id, "failed", None, index == 0, 0)
+                        .unwrap();
+                    assert_eq!(retry, index == 0);
+                    if retry {
+                        assert!(store.begin_attempt(&board, &request, 999).is_err());
+                        store.cancel_intelligence(&request.id).unwrap();
+                    }
+                }
+                Err(CoreError::RateLimited) => assert_eq!(index, 10),
+                Err(_) => panic!("Unexpected error"),
+            }
+        }
+        assert_eq!(
+            store
+                .db
+                .query_row("SELECT count(*) FROM usage_events", [], |r| r
+                    .get::<_, i64>(0))
+                .unwrap(),
+            10
+        );
+    }
+}
