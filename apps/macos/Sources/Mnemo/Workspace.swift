@@ -44,6 +44,14 @@ final class Workspace: ObservableObject {
         await updatePolicy { try $0.setCaptureSource(provider: provider.rawValue, source: source) }
     }
 
+    func deleteAll() async throws {
+        guard let core, !captureBusy else { return }
+        captureBusy = true
+        defer { captureBusy = false }
+        consent = try await Self.background { try Self.decode(CapturePolicy.self, core.deleteAll()) }
+        searchRevision += 1
+    }
+
     func requestPermission() {
         permission = AXDiscovery.promptForPermission()
     }
@@ -124,8 +132,17 @@ final class Workspace: ObservableObject {
                 guard preview.messages == 2, preview.skipped == 1, imported == 1,
                       diagnostics.conversations == 2, diagnostics.messages == 3, !diagnostics.model_loaded
                 else { throw CocoaError(.fileReadUnknown) }
+                try core.deleteConversation(id: id)
+                let remaining = try Self.decode(Diagnostics.self, core.diagnostics())
+                guard remaining.conversations == 1 else { throw CocoaError(.fileReadUnknown) }
+                try core.reindex()
+                let reset = try Self.decode(CapturePolicy.self, core.deleteAll())
+                let cleared = try Self.decode(Diagnostics.self, core.diagnostics())
+                guard reset.paused, reset.sources.isEmpty, cleared.conversations == 0,
+                      cleared.messages == 0, cleared.vectors == 0, cleared.embedding_jobs == 0
+                else { throw CocoaError(.fileReadUnknown) }
             }
-            print("App launch, capture settings, search, detail, import, diagnostics and quit: passed")
+            print("App launch, capture settings, search, detail, import, diagnostics, deletion and quit: passed")
             fflush(stdout)
             NSApplication.shared.terminate(nil)
         } catch {

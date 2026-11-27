@@ -8,6 +8,7 @@ pub mod embeddings;
 pub mod import;
 pub mod index_queue;
 pub mod indexing;
+mod maintenance;
 pub mod search;
 pub mod store;
 pub mod types;

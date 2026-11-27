@@ -147,7 +147,11 @@ struct SearchView: View {
         }
         .onAppear { inputFocused = true }
         .sheet(item: $state.opened) { hit in
-            ConversationView(core: core, hit: hit)
+            ConversationView(core: core, hit: hit) {
+                state.hits.removeAll { $0.conversation_id == hit.conversation_id }
+                let query = state.query
+                Task { await load(query, append: false) }
+            }
         }
     }
 

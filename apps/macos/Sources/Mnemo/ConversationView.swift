@@ -52,6 +52,7 @@ struct ConversationDetail: Decodable {
 struct ConversationView: View {
     let core: MnemoCore
     let hit: SearchHit
+    let didDelete: () -> Void
     @Environment(\.dismiss) private var dismiss
     @StateObject private var state = DetailState()
 
@@ -59,6 +60,9 @@ struct ConversationView: View {
     final class DetailState: ObservableObject {
         @Published var detail: ConversationDetail?
         @Published var failed = false
+        @Published var confirmDelete = false
+        @Published var deleting = false
+        @Published var deleteFailed = false
     }
 
     var body: some View {
@@ -71,6 +75,10 @@ struct ConversationView: View {
                 Spacer()
                 if let link = state.detail?.conversation.link {
                     Link("Open Original", destination: link)
+                }
+                if state.detail != nil {
+                    Button("Delete…", role: .destructive) { state.confirmDelete = true }
+                        .disabled(state.deleting)
                 }
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
             }
@@ -95,6 +103,13 @@ struct ConversationView: View {
             }
         }
         .frame(minWidth: 690, minHeight: 460)
+        .confirmationDialog("Delete this local conversation?", isPresented: $state.confirmDelete) {
+            Button("Delete Conversation", role: .destructive) { Task { await delete() } }
+            Button("Cancel", role: .cancel) {}
+        }
+        .alert("Conversation couldn’t be deleted", isPresented: $state.deleteFailed) {
+            Button("OK", role: .cancel) {}
+        }
         .task {
             let id = hit.conversation_id
             let core = self.core
@@ -105,6 +120,20 @@ struct ConversationView: View {
             } catch {
                 state.failed = true
             }
+        }
+    }
+
+    private func delete() async {
+        let core = self.core
+        let id = hit.conversation_id
+        state.deleting = true
+        defer { state.deleting = false }
+        do {
+            try await Workspace.background { try core.deleteConversation(id: id) }
+            didDelete()
+            dismiss()
+        } catch {
+            state.deleteFailed = true
         }
     }
 

@@ -14,6 +14,7 @@ struct Diagnostics: Decodable {
 
 struct DiagnosticsView: View {
     let core: MnemoCore
+    let deleteAll: () async throws -> Void
     @StateObject private var state = DiagnosticsState()
 
     @MainActor
@@ -21,6 +22,7 @@ struct DiagnosticsView: View {
         @Published var diagnostics: Diagnostics?
         @Published var busy = false
         @Published var message: String?
+        @Published var confirmDelete = false
     }
 
     var body: some View {
@@ -41,6 +43,12 @@ struct DiagnosticsView: View {
                     Button("Load Local Model…") { pickModel() }
                 }
                 .disabled(state.busy)
+                HStack {
+                    Button("Rebuild Index") { Task { await maintain(.reindex) } }
+                    Button("Compact Storage") { Task { await maintain(.compact) } }
+                    Button("Delete All Data…", role: .destructive) { state.confirmDelete = true }
+                }
+                .disabled(state.busy)
                 if state.busy { ProgressView() }
                 if let message = state.message { Text(message).foregroundStyle(.secondary) }
                 Text("BGE-small-en-v1.5 · MIT · 133.8 MB. Install the pinned model and tokenizer with scripts/setup-model.sh, then choose the asset folder and a trusted ONNX Runtime library.")
@@ -53,7 +61,40 @@ struct DiagnosticsView: View {
         } label: {
             Text("Local Search Index").font(.headline)
         }
+        .confirmationDialog("Delete all local conversations and indexes?", isPresented: $state.confirmDelete) {
+            Button("Delete All Data", role: .destructive) { Task { await maintain(.delete) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Capture will pause and local conversation data will be removed. Model files are kept.")
+        }
         .task { await refresh() }
+    }
+
+    private enum Maintenance {
+        case reindex, compact, delete
+    }
+
+    private func maintain(_ operation: Maintenance) async {
+        state.busy = true
+        state.message = nil
+        defer { state.busy = false }
+        let core = self.core
+        do {
+            switch operation {
+            case .reindex:
+                try await Workspace.background { try core.reindex() }
+                state.message = "Rebuild queued."
+            case .compact:
+                try await Workspace.background { try core.compact() }
+                state.message = "Local storage compacted."
+            case .delete:
+                try await deleteAll()
+                state.message = "Local data deleted."
+            }
+            await refresh()
+        } catch {
+            state.message = "The storage operation couldn’t be completed."
+        }
     }
 
     private func refresh() async {

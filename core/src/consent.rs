@@ -73,13 +73,25 @@ impl Store {
             .generation
             .checked_add(1)
             .ok_or(CoreError::Storage)?;
-        let json = serde_json::to_string(&consent).map_err(|_| CoreError::Storage)?;
+        self.save_capture_consent(&consent)?;
+        Ok(consent)
+    }
+
+    pub(crate) fn reset_capture_consent(&mut self, generation: u64) -> Result<()> {
+        self.save_capture_consent(&CaptureConsent {
+            generation,
+            ..CaptureConsent::default()
+        })
+    }
+
+    fn save_capture_consent(&self, consent: &CaptureConsent) -> Result<()> {
+        let json = serde_json::to_string(consent).map_err(|_| CoreError::Storage)?;
         self.db.execute(
             "INSERT INTO settings(key, value) VALUES ('capture_consent', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![json],
         )?;
-        Ok(consent)
+        Ok(())
     }
 
     pub fn capture_snapshot(&mut self, payload: &[u8], generation: u64) -> Result<String> {

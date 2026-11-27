@@ -142,6 +142,22 @@ impl MnemoCore {
             .call(move |store, _| store.delete_conversation(&id))
     }
 
+    pub fn reindex(&self) -> Result<()> {
+        self.worker.call(|store, _| store.reindex())
+    }
+
+    pub fn compact(&self) -> Result<()> {
+        self.worker.call(|store, _| store.compact())
+    }
+
+    pub fn delete_all(&self) -> Result<String> {
+        self.cancel_import()?;
+        self.worker.call(|store, _| {
+            store.delete_all()?;
+            json(&store.capture_consent()?)
+        })
+    }
+
     pub fn diagnostics(&self) -> Result<String> {
         self.worker.call(|store, model| {
             let counts = store.db.query_row(

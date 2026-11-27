@@ -51,7 +51,7 @@ struct WorkspaceView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if let core = workspace.core {
                     captureSettings
-                    DiagnosticsView(core: core)
+                    DiagnosticsView(core: core, deleteAll: { try await workspace.deleteAll() })
                     Button("Import Conversations…") { workspace.showsImport = true }
                 } else if workspace.error == nil {
                     ProgressView("Opening local workspace…")
