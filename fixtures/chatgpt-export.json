@@ -1,0 +1,26 @@
+[
+  {
+    "conversation_id": "synthetic-chat",
+    "title": "Synthetic ChatGPT branch",
+    "create_time": 100.25,
+    "current_node": "active",
+    "mapping": {
+      "root": {"parent": null, "message": null},
+      "question": {
+        "parent": "root",
+        "message": {"author": {"role": "user"}, "content": {"content_type": "text", "parts": ["Fixture question"]}}
+      },
+      "alternate": {
+        "parent": "question",
+        "message": {"author": {"role": "assistant"}, "content": {"content_type": "text", "parts": ["Discarded branch"]}}
+      },
+      "active": {
+        "parent": "question",
+        "message": {
+          "author": {"role": "assistant"},
+          "content": {"content_type": "multimodal_text", "parts": ["Active answer", {"type": "synthetic_image"}, "Second text part"]}
+        }
+      }
+    }
+  }
+]

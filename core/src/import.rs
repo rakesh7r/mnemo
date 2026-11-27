@@ -70,6 +70,14 @@ impl ImportPlan {
         if bytes.is_empty() || bytes.len() as u64 > MAX_IMPORT_BYTES {
             return Err(CoreError::InvalidInput);
         }
+        if bytes
+            .iter()
+            .copied()
+            .find(|byte| !byte.is_ascii_whitespace())
+            == Some(b'[')
+        {
+            return crate::chatgpt_export::parse(bytes);
+        }
         let import: NormalizedImport =
             serde_json::from_slice(bytes).map_err(|_| CoreError::InvalidInput)?;
         if import.schema_version != 1 {
@@ -250,7 +258,7 @@ mod tests {
         assert_eq!(detail.messages[0].role, "unknown");
         assert_eq!(detail.messages[0].created_at, Some(456));
 
-        assert!(ImportPlan::parse(b"[]").is_err());
+        assert!(ImportPlan::parse(b"{invalid").is_err());
         let plan = ImportPlan::parse(data).unwrap();
         let fingerprint = plan.preview().fingerprint.clone();
         assert!(matches!(

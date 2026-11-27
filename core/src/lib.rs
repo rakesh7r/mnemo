@@ -1,5 +1,6 @@
 mod api;
 pub mod capture;
+mod chatgpt_export;
 pub mod chunking;
 pub mod consent;
 pub mod conversations;
