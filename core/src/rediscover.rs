@@ -99,3 +99,177 @@ mod tests {
         );
     }
 }
+
+use crate::centroids::{cosine, normalize};
+use crate::suggestions::BOARD_SIMILARITY;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Serialize)]
+pub struct Rediscovery {
+    pub dormant: Vec<RediscoveryItem>,
+    pub tasks: Vec<RediscoveryItem>,
+    pub related: Vec<RediscoveryItem>,
+}
+
+impl Store {
+    pub fn rediscovery(&self, timestamp: i64, days: i64) -> Result<Rediscovery> {
+        Ok(Rediscovery {
+            dormant: self.dormant_items(timestamp, days)?,
+            tasks: self.open_rediscovery_tasks()?,
+            related: self.related_rediscovery_conversations(BOARD_SIMILARITY)?,
+        })
+    }
+
+    pub fn open_rediscovery_tasks(&self) -> Result<Vec<RediscoveryItem>> {
+        let mut query=self.db.prepare_cached(
+            "WITH eligible AS (
+              SELECT b.id AS board,b.title AS board_title,k.id,k.title,k.updated_at,k.due_at,k.created_at,
+                     ROW_NUMBER() OVER(PARTITION BY k.id ORDER BY b.updated_at DESC,b.id) AS position
+              FROM knowledge_items k JOIN board_items bi ON bi.item_id=k.id JOIN boards b ON b.id=bi.board_id
+              WHERE b.archived_at IS NULL AND k.kind='task' AND k.review_state='confirmed'
+               AND k.task_state='open' AND k.superseded_by IS NULL
+            )
+            SELECT board,board_title,id,title,updated_at,due_at FROM eligible WHERE position=1
+              ORDER BY due_at IS NULL,due_at,created_at,id LIMIT 10",
+        )?;
+        let tasks = query
+            .query_map([], |r| {
+                let id: String = r.get(2)?;
+                Ok(RediscoveryItem {
+                    fingerprint: hash(&format!("task:{id}")),
+                    board_id: r.get(0)?,
+                    board_title: r.get(1)?,
+                    item_id: Some(id),
+                    conversation_id: None,
+                    title: r.get(3)?,
+                    reason: "Confirmed open task",
+                    activity: r.get(4)?,
+                    due_at: r.get(5)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(tasks)
+    }
+
+    pub fn related_rediscovery_conversations(
+        &self,
+        threshold: f64,
+    ) -> Result<Vec<RediscoveryItem>> {
+        if !(0.0..=1.0).contains(&threshold) {
+            return Err(crate::types::CoreError::InvalidInput);
+        }
+        let centroids = self.conversation_centroids()?;
+        if centroids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let vectors: BTreeMap<_, _> = centroids
+            .iter()
+            .map(|entry| (entry.id.as_str(), entry.values.as_slice()))
+            .collect();
+        let mut query=self.db.prepare_cached(
+            "SELECT board_id,conversation_id FROM board_conversations bc JOIN boards b ON b.id=bc.board_id
+               WHERE b.archived_at IS NULL
+             UNION
+             SELECT p.board_id,m.conversation_id FROM board_pins p JOIN messages m ON m.id=p.message_id
+              AND m.revision=p.revision JOIN boards b ON b.id=p.board_id WHERE b.archived_at IS NULL",
+        )?;
+        let mut memberships: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut rows = query.query([])?;
+        while let Some(row) = rows.next()? {
+            memberships
+                .entry(row.get(0)?)
+                .or_default()
+                .insert(row.get(1)?);
+        }
+        let mut candidates = BTreeMap::new();
+        for (board, excluded) in memberships {
+            let mut center = vec![0.0; crate::vectors::DIMENSIONS];
+            for id in &excluded {
+                if let Some(values) = vectors.get(id.as_str()) {
+                    for (element, value) in center.iter_mut().zip(*values) {
+                        *element += value;
+                    }
+                }
+            }
+            if !normalize(&mut center) {
+                continue;
+            }
+            for conversation in &centroids {
+                if excluded.contains(&conversation.id) {
+                    continue;
+                }
+                let score = cosine(&center, &conversation.values);
+                if score < threshold {
+                    continue;
+                }
+                let rank = candidates.entry(conversation.id.as_str()).or_insert((
+                    0.0,
+                    String::new(),
+                    conversation.title.as_str(),
+                ));
+                if rank.1.is_empty() || score > rank.0 {
+                    *rank = (score, board.clone(), conversation.title.as_str());
+                }
+            }
+        }
+        let mut ranked: Vec<_> = candidates.into_iter().collect();
+        ranked.sort_by(|(ai, (a, ..)), (bi, (b, ..))| b.total_cmp(a).then_with(|| ai.cmp(bi)));
+        ranked.into_iter().take(10).map(|(id,(_,board,title))| {
+            let (board_title, activity)=self.db.query_row(
+                "SELECT b.title,c.updated_at FROM boards b CROSS JOIN conversations c WHERE b.id=?1 AND c.id=?2",
+                params![board,id],|r|Ok((r.get(0)?,r.get(1)?)),
+            )?;
+            Ok(RediscoveryItem {
+                fingerprint:hash(&format!("related:{board}:{id}")),board_id:board,board_title,item_id:None,
+                conversation_id:Some(id.to_owned()),title:title.to_owned(),reason:"Similar to conversations on this board",
+                activity,due_at:None,
+            })
+        }).collect()
+    }
+}
+
+#[cfg(test)]
+mod related_tests {
+    use super::*;
+    use crate::{
+        centroids::tests::seeded_chat,
+        embeddings::MODEL_ID,
+        evidence::EvidenceSpan,
+        knowledge::{Kind, TaskState},
+    };
+
+    #[test]
+    fn rediscover_only_open_confirmed_tasks_and_unpinned_related_conversations() {
+        let mut store = Store::memory().unwrap();
+        let board = store.create_board("Fixture", "", "blue").unwrap();
+        let open = store
+            .add_manual_item(&board, Kind::Task, "Open", "")
+            .unwrap();
+        let closed = store
+            .add_manual_item(&board, Kind::Task, "Closed", "")
+            .unwrap();
+        store
+            .set_task_state(&board, &closed, TaskState::Done, None)
+            .unwrap();
+        let anchor = seeded_chat(&mut store, "Anchor", &[(0, MODEL_ID)]);
+        let related = seeded_chat(&mut store, "Related", &[(0, MODEL_ID)]);
+        let pinned = seeded_chat(&mut store, "Pinned", &[(0, MODEL_ID)]);
+        seeded_chat(&mut store, "Unrelated", &[(1, MODEL_ID)]);
+        store.set_board_membership(&board, &anchor, true).unwrap();
+        let span = EvidenceSpan {
+            message_id: store.conversation(&pinned).unwrap().messages.remove(0).id,
+            revision: 1,
+            start_offset: 0,
+            end_offset: 5,
+        };
+        store.pin_excerpt(&board, &span).unwrap();
+        let result = store.rediscovery(0, DORMANT_DAYS).unwrap();
+        assert_eq!(result.tasks.len(), 1);
+        assert_eq!(result.tasks[0].item_id.as_deref(), Some(open.as_str()));
+        assert_eq!(result.related.len(), 1);
+        assert_eq!(
+            result.related[0].conversation_id.as_deref(),
+            Some(related.as_str())
+        );
+    }
+}
