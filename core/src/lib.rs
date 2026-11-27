@@ -1,3 +1,4 @@
+mod api;
 pub mod capture;
 pub mod chunking;
 pub mod conversations;

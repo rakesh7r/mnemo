@@ -20,3 +20,12 @@ tokenizers = { version = "=0.21.4", default-features = false, features = ["onig"
 ort = { version = "=2.0.0-rc.9", default-features = false, features = ["load-dynamic"] }
 ort-sys = { version = "=2.0.0-rc.9", default-features = false }
 sha1 = "=0.10.6"
+# Used by the local Swift binding generator.
+uniffi_bindgen = { version = "=0.28.3", optional = true }
+
+[features]
+swift-bindings = ["dep:uniffi_bindgen"]
+
+[[bin]]
+name = "generate-swift"
+required-features = ["swift-bindings"]

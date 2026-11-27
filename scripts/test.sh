@@ -2,3 +2,11 @@
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cargo test --locked --manifest-path "$root/core/Cargo.toml"
+"$root/scripts/swift-bindings.sh"
+profile="${MNEMO_BUILD_PROFILE:-debug}"
+output="$root/apps/macos/.build/mnemo-$profile"
+swiftc -target arm64-apple-macosx14.0 -module-cache-path "$output/clang-cache" \
+  -Xcc "-fmodule-map-file=$output/mnemo_coreFFI.modulemap" \
+  -parse-as-library "$output/mnemo_core.swift" "$root/apps/macos/Tests/CoreSmoke.swift" \
+  "$root/core/target/$profile/libmnemo_core.a" -o "$output/core-smoke"
+"$output/core-smoke"

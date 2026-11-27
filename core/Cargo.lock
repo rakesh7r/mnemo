@@ -556,6 +556,7 @@ dependencies = [
  "tokenizers",
  "unicode-normalization",
  "uniffi",
+ "uniffi_bindgen",
  "uuid",
 ]
 
