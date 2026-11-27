@@ -24,6 +24,7 @@ pub mod store;
 pub mod structured;
 pub mod suggestions;
 pub mod timeline;
+pub mod transcript_watch;
 pub mod transcripts;
 pub mod types;
 pub mod vectors;
